@@ -76,3 +76,4 @@ local.properties
 *.sql.bak
 *.sqlite-wal
 *.sqlite-shm
+frontend/deploy-test-*/
