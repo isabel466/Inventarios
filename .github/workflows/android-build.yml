@@ -41,7 +41,7 @@ jobs:
       - name: Preparar Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-	- name: Instalar dependencias
+      - name: Instalar dependencias
         run: npm ci
 
       - name: Compilar frontend
