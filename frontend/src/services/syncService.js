@@ -1,5 +1,5 @@
 import { enviarVentasPendientes } from './ventasSync.js';
-import { API_URL, apiUrl } from '../config/api.js';
+import { permiteSincronizacion, apiUrl } from '../config/api.js';
 
 
 import { db } from '../db/db.js';
@@ -336,7 +336,7 @@ export async function sincronizarOperacionesInventario() {
   }
 
   // Evitar pruebas accidentales contra producciÃ³n.
-  if (API_URL !== '' || !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+ if (!permiteSincronizacion()) {
     return {
       status: 'disabled',
       count: 0,
@@ -572,8 +572,7 @@ export async function sincronizarProductosPendientes() {
   }
 
   // Por ahora, solo permitir pruebas con la API local.
-  if (API_URL !== '' || !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
-    return { ok: false, motivo: 'Solo disponible en desarrollo local' };
+  if (!permiteSincronizacion()) {    return { ok: false, motivo: 'Solo disponible en desarrollo local' };
   }
 
   const sesion = loadEncryptedSession();

@@ -1,6 +1,6 @@
 
 import { db } from '../db/db.js';
-import { API_URL, apiUrl } from '../config/api.js';
+import { permiteSincronizacion, apiUrl } from '../config/api.js';
 import { loadEncryptedSession } from '../utils/cryptoStorage.js';
 
 let ejecutando = false;
@@ -14,11 +14,8 @@ export async function enviarVentasPendientes(online) {
     return resultado('busy', 0, 'Sincronizacion en curso');
   }
 
-  if (
-    API_URL !== '' ||
-    !['localhost', '127.0.0.1'].includes(window.location.hostname)
-  ) {
-    return resultado('disabled', 0, 'Solo pruebas locales');
+  if (!permiteSincronizacion()) {
+    return resultado('disabled', 0, 'Entorno no autorizado');
   }
 
   if (!online || !navigator.onLine) {

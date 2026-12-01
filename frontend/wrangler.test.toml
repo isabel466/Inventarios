@@ -1,0 +1,10 @@
+
+name = "inventarios-test"
+compatibility_date = "2026-11-27"
+pages_build_output_dir = "./dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pos-inventarios-test"
+database_id = "dc4be123-7b12-4221-a667-02020c3a9a42"
+migrations_dir = "migrations"
