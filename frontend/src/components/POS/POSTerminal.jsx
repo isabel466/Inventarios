@@ -133,7 +133,7 @@ const clientes = useLiveQuery(
     setIsProcessing(true);
 
     try {
-      const res = await registrarVentaLocal(cart, totalVenta, user, selectedCliente);
+      const res = await registrarVentaLocal(cart, totalVenta, user, selectedCliente, user.tienda_id);
       
       // Cargar la venta creada para el ticket
       const ventaCreada = await db.ventas.get(res.ventaId);

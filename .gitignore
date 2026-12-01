@@ -50,3 +50,29 @@ proyectos/
 *REPORTE*
 
 frontend/.wrangler/
+
+# Secretos y credenciales
+.env.*
+!.env.example
+.dev.vars*
+!.dev.vars.example
+
+# Firmas privadas Android
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+keystore.properties
+
+# Archivos locales Android
+local.properties
+**/.gradle/
+
+# Estado local Cloudflare
+**/.wrangler/
+
+# Respaldos de bases de datos
+*.sql.bak
+*.sqlite-wal
+*.sqlite-shm

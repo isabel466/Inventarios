@@ -31,11 +31,11 @@ export async function onRequestPost({ request, env }) {
       !cleanName ||
       cleanName.length > 120 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
-      password.length < 8 ||
-      password.length > 72
+      password.length < 12 ||
+      new TextEncoder().encode(password).length > 72
     ) {
       return Response.json(
-        { error: 'Revisa el nombre, correo y contraseña (8 a 72 caracteres)' },
+        { error: 'Revisa el nombre, correo y contraseña (minimo 12 caracteres y maximo 72 bytes)' },
         { status: 400 }
       );
     }

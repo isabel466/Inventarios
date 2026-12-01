@@ -1,3 +1,4 @@
+import { apiUrl } from '../../config/api.js';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Users, UserPlus, Trash2, Shield, CheckCircle2, AlertCircle, ShoppingCart, Package } from 'lucide-react';
@@ -19,7 +20,7 @@ export default function UserManager() {
   const fetchUsuarios = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/v1/usuarios', {
+      const res = await fetch(apiUrl('/api/v1/usuarios'), {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -43,7 +44,7 @@ export default function UserManager() {
     setSaving(true);
 
     try {
-      const res = await fetch('/api/v1/usuarios', {
+      const res = await fetch(apiUrl('/api/v1/usuarios'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -78,7 +79,7 @@ export default function UserManager() {
     if (!confirm('¿Seguro que deseas dar de baja este usuario?')) return;
 
     try {
-      const res = await fetch(`/api/v1/usuarios/${id}`, {
+      const res = await fetch(apiUrl(`/api/v1/usuarios/${id}`), {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });

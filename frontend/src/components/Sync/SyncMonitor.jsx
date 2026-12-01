@@ -1,3 +1,4 @@
+import { apiUrl } from '../../config/api.js';
 import React, { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, limpiarTodosLosRegistrosLocales } from '../../db/db.js';
@@ -108,7 +109,7 @@ const syncedSales = useLiveQuery(
 
   const fetchServerStatus = async () => {
     try {
-      const res = await fetch('/api/v1/sync-status');
+      const res = await fetch(apiUrl('/api/v1/sync-status'), { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setServerStats(data);
@@ -122,7 +123,7 @@ const syncedSales = useLiveQuery(
     fetchServerStatus();
     const interval = setInterval(fetchServerStatus, 5000);
     return () => clearInterval(interval);
-  }, [lastSyncTime]);
+  }, [lastSyncTime, token, tiendaId]);
 
   const viewSalePayload = async (venta) => {
     const detalles = await db.ventasDetalle.where('ventaId').equals(venta.id).toArray();
@@ -248,7 +249,7 @@ const handleLimpiarRegistros = async () => {
             </div>
           ) : (
             <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-              Servidor API en <code>http://localhost:3001</code>. Las ventas se procesan y almacenan de forma local.
+              Servidor API en <code>Cloudflare D1</code>. Las ventas se procesan y almacenan de forma local.
             </div>
           )}
         </div>

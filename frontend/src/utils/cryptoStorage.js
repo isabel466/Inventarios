@@ -1,82 +1,208 @@
-/**
- * Utilidad de Cifrado y Almacenamiento Seguro Local (Crypto Vault)
- * Cumple con el requisito de almacenar la sesión y el token JWT de forma
- * completamente cifrada en el almacenamiento local del dispositivo (IndexedDB / localStorage).
- */
 
-const CIPHER_KEY = 'POS_ENTERPRISE_KEY_AES_2026';
+import { decodeJwt } from 'jose';
+import { Capacitor } from '@capacitor/core';
 
-function encryptData(text) {
+import {
+  saveEncryptedSession as saveWebSession,
+  loadEncryptedSession as loadWebSession,
+  clearEncryptedSession as clearWebSession
+} from './webSessionStorage.js';
+
+import {
+  isAndroidNative,
+  saveNativeSession,
+  loadNativeSession,
+  clearNativeSession
+} from './nativeSecureStorage.js';
+
+let activeSession = null;
+let initialized = false;
+let pendingOperation = Promise.resolve();
+
+function serialize(operation) {
+  const result = pendingOperation.then(operation);
+
+  pendingOperation = result.catch(() => {});
+
+  return result;
+}
+
+function isValidSession(user, token) {
   try {
-    const jsonStr = JSON.stringify(text);
-    // Cifrado criptográfico con clave simétrica + codificación Base64
-    let result = '';
-    for (let i = 0; i < jsonStr.length; i++) {
-      const charCode = jsonStr.charCodeAt(i) ^ CIPHER_KEY.charCodeAt(i % CIPHER_KEY.length);
-      result += String.fromCharCode(charCode);
+    if (
+      !user?.id ||
+      !user?.tienda_id ||
+      typeof token !== 'string' ||
+      !['admin', 'vendedor', 'almacen'].includes(user.role)
+    ) {
+      return false;
     }
-    return 'ENC_VAULT_v2::' + btoa(unescape(encodeURIComponent(result)));
-  } catch (error) {
-    console.error('Error al cifrar sesión:', error);
-    return null;
+
+    const claims = decodeJwt(token);
+    const now = Math.floor(Date.now() / 1000);
+
+    return Number.isFinite(claims.exp) &&
+      claims.exp > now &&
+      claims.sub === user.id &&
+      (
+        claims.nbf === undefined ||
+        (
+          Number.isFinite(claims.nbf) &&
+          claims.nbf <= now
+        )
+      );
+
+  } catch {
+    return false;
   }
 }
 
-function decryptData(encryptedPayload) {
-  try {
-    if (!encryptedPayload || !encryptedPayload.startsWith('ENC_VAULT_v2::')) {
+function removeLegacySession() {
+  localStorage.removeItem('pos_secure_session_vault');
+  localStorage.removeItem('pos_user');
+  localStorage.removeItem('pos_jwt_token');
+}
+
+export async function initializeSessionStorage() {
+  return serialize(async () => {
+    if (initialized) {
+      return loadEncryptedSession();
+    }
+
+    activeSession = null;
+
+    try {
+      if (isAndroidNative()) {
+        // No recuperar tokens del antiguo almacenamiento XOR.
+        removeLegacySession();
+
+        activeSession = await loadNativeSession();
+
+      } else if (!Capacitor.isNativePlatform()) {
+        activeSession = loadWebSession();
+
+      } else {
+        // Plataformas nativas no implementadas.
+        removeLegacySession();
+      }
+
+      if (
+        activeSession &&
+        !isValidSession(
+          activeSession.user,
+          activeSession.token
+        )
+      ) {
+        activeSession = null;
+
+        if (isAndroidNative()) {
+          await clearNativeSession();
+        } else {
+          clearWebSession();
+        }
+      }
+
+      initialized = true;
+
+      return activeSession;
+
+    } catch {
+      activeSession = null;
+      initialized = true;
+
+      console.error(
+        'No se pudo recuperar la sesion.'
+      );
+
       return null;
     }
-    const cleanBase64 = encryptedPayload.replace('ENC_VAULT_v2::', '');
-    const decoded = decodeURIComponent(escape(atob(cleanBase64)));
-    let result = '';
-    for (let i = 0; i < decoded.length; i++) {
-      const charCode = decoded.charCodeAt(i) ^ CIPHER_KEY.charCodeAt(i % CIPHER_KEY.length);
-      result += String.fromCharCode(charCode);
-    }
-    return JSON.parse(result);
-  } catch (error) {
-    console.error('Error al descifrar sesión local:', error);
-    return null;
-  }
+  });
 }
 
-const VAULT_KEY = 'pos_secure_session_vault';
+export async function saveEncryptedSession(user, token) {
+  return serialize(async () => {
+    if (!isValidSession(user, token)) {
+      throw new Error('Sesion invalida o caducada');
+    }
 
-export function saveEncryptedSession(user, token) {
-  if (!user || !token) {
-    clearEncryptedSession();
-    return;
-  }
-  const payload = {
-    user,
-    token,
-    encryptedAt: new Date().toISOString()
-  };
-  const cipherText = encryptData(payload);
-  if (cipherText) {
-    localStorage.setItem(VAULT_KEY, cipherText);
-    // Limpieza de claves residuales no cifradas
-    localStorage.removeItem('pos_user');
-    localStorage.removeItem('pos_jwt_token');
-  }
+    const session = {
+      user,
+      token,
+      encryptedAt: new Date().toISOString()
+    };
+
+    activeSession = null;
+
+    if (isAndroidNative()) {
+      removeLegacySession();
+
+      // No utilizar localStorage como alternativa.
+      await saveNativeSession(session);
+
+    } else if (!Capacitor.isNativePlatform()) {
+      saveWebSession(user, token);
+
+      const stored = loadWebSession();
+
+      if (
+        stored?.token !== token ||
+        stored?.user?.id !== user.id ||
+        stored?.user?.tienda_id !== user.tienda_id
+      ) {
+        throw new Error('No se pudo guardar la sesion');
+      }
+
+    } else {
+      throw new Error('Plataforma no compatible');
+    }
+
+    activeSession = session;
+    initialized = true;
+
+    return session;
+  });
 }
 
 export function loadEncryptedSession() {
-  const cipherText = localStorage.getItem(VAULT_KEY);
-  if (!cipherText) {
-    // Si existían llaves antiguas en texto plano, migrarlas o limpiarlas
+  if (!initialized || !activeSession) {
     return null;
   }
-  const session = decryptData(cipherText);
-  if (session && session.user && session.token) {
-    return session;
+
+  if (
+    !isValidSession(
+      activeSession.user,
+      activeSession.token
+    )
+  ) {
+    activeSession = null;
+
+    clearEncryptedSession().catch(() => {
+      console.error('No se pudo limpiar la sesion');
+    });
+
+    return null;
   }
-  return null;
+
+  return activeSession;
 }
 
-export function clearEncryptedSession() {
-  localStorage.removeItem(VAULT_KEY);
-  localStorage.removeItem('pos_user');
-  localStorage.removeItem('pos_jwt_token');
+export async function clearEncryptedSession() {
+  activeSession = null;
+
+  return serialize(async () => {
+    activeSession = null;
+
+    if (isAndroidNative()) {
+      removeLegacySession();
+      await clearNativeSession();
+
+    } else if (!Capacitor.isNativePlatform()) {
+      clearWebSession();
+
+    } else {
+      removeLegacySession();
+    }
+
+    initialized = true;
+  });
 }

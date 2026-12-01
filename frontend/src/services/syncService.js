@@ -1,3 +1,5 @@
+import { enviarVentasPendientes } from './ventasSync.js';
+import { API_URL, apiUrl } from '../config/api.js';
 
 
 import { db } from '../db/db.js';
@@ -263,56 +265,7 @@ export async function registrarVentaLocal(
  * El envÃ­o a Cloudflare D1 estÃ¡ temporalmente deshabilitado.
  * No modificar syncStatus hasta recibir confirmaciÃ³n real.
  */
-export async function sincronizarVentasPendientes() {
-  const session = loadEncryptedSession();
-
-  const token = session?.token;
-  const tiendaId = session?.user?.tienda_id;
-
-  if (!token || !tiendaId) {
-    return {
-      status: 'unauthorized',
-      count: 0,
-      message: 'Inicia sesiÃ³n para sincronizar ventas.'
-    };
-  }
-
-  const ventasPendientes = await db.ventas
-    .where('tiendaId')
-    .equals(tiendaId)
-    .filter(venta => venta.syncStatus === 0)
-    .toArray();
-
-  if (!getIsOnline()) {
-    return {
-      status: 'offline',
-      count: ventasPendientes.length,
-      message: 'Las ventas permanecen guardadas localmente.'
-    };
-  }
-
-  if (ventasPendientes.length === 0) {
-    return {
-      status: 'idle',
-      count: 0,
-      message: 'No hay ventas pendientes.'
-    };
-  }
-
-  // La sincronizaciÃ³n real se activarÃ¡ cuando el endpoint
-  // /api/v1/sincronizar-ventas estÃ© implementado y probado.
-  console.log(
-    `Hay ${ventasPendientes.length} ventas pendientes de la tienda actual.`
-  );
-
-  return {
-    status: 'pending',
-    count: ventasPendientes.length,
-    message:
-      'Las ventas estÃ¡n guardadas localmente. ' +
-      'La sincronizaciÃ³n con Cloudflare D1 todavÃ­a estÃ¡ deshabilitada.'
-  };
-}
+export async function sincronizarVentasPendientes() { return enviarVentasPendientes(getIsOnline()); }
 
 /**
  * Escuchar cambios de conexiÃ³n.
@@ -383,7 +336,7 @@ export async function sincronizarOperacionesInventario() {
   }
 
   // Evitar pruebas accidentales contra producciÃ³n.
-  if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+  if (API_URL !== '' || !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
     return {
       status: 'disabled',
       count: 0,
@@ -451,7 +404,7 @@ export async function sincronizarOperacionesInventario() {
     }
 
     // Comprobar que los productos ya existen en D1.
-    const respuestaProductos = await fetch('/api/v1/productos', {
+    const respuestaProductos = await fetch(apiUrl('/api/v1/productos'), {
       headers: {
         Authorization: `Bearer ${token}`
       },
@@ -504,8 +457,7 @@ export async function sincronizarOperacionesInventario() {
         };
       }
 
-      const respuesta = await fetch(
-        '/api/v1/operaciones-inventario',
+      const respuesta = await fetch(apiUrl('/api/v1/operaciones-inventario'),
         {
           method: 'POST',
           headers: {
@@ -620,7 +572,7 @@ export async function sincronizarProductosPendientes() {
   }
 
   // Por ahora, solo permitir pruebas con la API local.
-  if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+  if (API_URL !== '' || !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
     return { ok: false, motivo: 'Solo disponible en desarrollo local' };
   }
 
@@ -677,7 +629,7 @@ export async function sincronizarProductosPendientes() {
       }
 
       try {
-        const respuesta = await fetch('/api/v1/productos', {
+        const respuesta = await fetch(apiUrl('/api/v1/productos'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

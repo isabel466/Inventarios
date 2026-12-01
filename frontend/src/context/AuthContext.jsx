@@ -1,129 +1,280 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { saveEncryptedSession, loadEncryptedSession, clearEncryptedSession } from '../utils/cryptoStorage.js';
+
+import { apiUrl } from '../config/api.js';
+
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef
+} from 'react';
+
+import {
+  initializeSessionStorage,
+  saveEncryptedSession,
+  loadEncryptedSession,
+  clearEncryptedSession
+} from '../utils/cryptoStorage.js';
 
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
-  // Inicialización con sesión descifrada desde el almacén seguro local
-  const [session, setSession] = useState(() => {
-    return loadEncryptedSession();
-  });
-
+  const [session, setSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+
+  const busy = useRef(false);
+  const generation = useRef(0);
 
   const user = session?.user || null;
   const token = session?.token || null;
-const tiendaId = user?.tienda_id || null;
+  const tiendaId = user?.tienda_id || null;
 
-  // Validar token contra el servidor si existe sesión previa
   useEffect(() => {
-    async function verifySession() {
-      if (!token) {
-        setAuthChecked(true);
-        return;
-      }
+    let cancelled = false;
+
+    async function initialize() {
+      const currentGeneration = generation.current;
+
+      const isCurrent = () =>
+        !cancelled &&
+        generation.current === currentGeneration;
+
       try {
-        const res = await fetch('/api/v1/auth/me', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const updatedSession = { user: data.user, token };
-          setSession(updatedSession);
-          saveEncryptedSession(data.user, token);
-        } else if (res.status === 401 || res.status === 403) {
-          logout();
+        const stored = await initializeSessionStorage();
+
+        if (!isCurrent()) return;
+
+        if (!stored) {
+          setSession(null);
+          return;
         }
-      } catch (e) {
-        // En modo sin conexión se preserva la sesión cifrada local
-        console.log('Sesión local cargada y verificada desde almacenamiento seguro cifrado.');
+
+        try {
+          const res = await fetch(
+            apiUrl('/api/v1/auth/me'),
+            {
+              headers: {
+                Authorization: `Bearer ${stored.token}`
+              },
+              cache: 'no-store',
+              signal: AbortSignal.timeout(15000)
+            }
+          );
+
+          if (!isCurrent()) return;
+
+          if (res.status === 401 || res.status === 403) {
+            await clearEncryptedSession();
+
+            if (isCurrent()) {
+              setSession(null);
+            }
+
+            return;
+          }
+
+          if (res.ok) {
+            const data = await res.json();
+
+            if (!isCurrent()) return;
+
+            await saveEncryptedSession(
+              data.user,
+              stored.token
+            );
+          }
+
+        } catch {
+          // Permitir sesion local vigente sin conexion.
+        }
+
+        if (isCurrent()) {
+          setSession(loadEncryptedSession());
+        }
+
       } finally {
-        setAuthChecked(true);
+        if (!cancelled) {
+          setAuthChecked(true);
+        }
       }
     }
 
-    verifySession();
+    initialize().catch(() => {
+      if (!cancelled) {
+        setSession(null);
+        setAuthChecked(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // 1. Iniciar Sesión (valida contraseña con bcrypt en backend y recibe JWT con rol)
-  const login = async (email, password) => {
-    try {
-      const response = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
+  // Cerrar sesiones que caduquen con la app abierta.
+  useEffect(() => {
+    if (!session) return;
 
-      if (response.ok) {
-        const data = await response.json();
-        setSession({ user: data.user, token: data.token });
-        // Almacenar la sesión de forma encriptada localmente
-        saveEncryptedSession(data.user, data.token);
-        return { success: true };
-      } else {
-        const errData = await response.json().catch(() => ({}));
-        return { success: false, error: errData.error || 'Credenciales inválidas' };
+    const checkExpiration = () => {
+      if (!loadEncryptedSession()) {
+        generation.current++;
+        setSession(null);
       }
-    
-} catch (e) {
-  console.error('Error de conexión con el servidor:', e);
+    };
 
-  return {
-    success: false,
-    error: 'No se pudo conectar al servidor. Verifica tu conexión a internet.'
-  };
-}
+    const timer = setInterval(
+      checkExpiration,
+      5000
+    );
 
-  };
+    window.addEventListener(
+      'focus',
+      checkExpiration
+    );
 
-  // 2. Registro Público (Cualquier persona que descargue la app crea su cuenta admin)
-  const register = async (nombre, email, password) => {
+    document.addEventListener(
+      'visibilitychange',
+      checkExpiration
+    );
+
+    return () => {
+      clearInterval(timer);
+
+      window.removeEventListener(
+        'focus',
+        checkExpiration
+      );
+
+      document.removeEventListener(
+        'visibilitychange',
+        checkExpiration
+      );
+    };
+  }, [session]);
+
+  const authenticate = async (endpoint, body) => {
+    if (busy.current || !authChecked) {
+      return {
+        success: false,
+        error: 'Autenticacion en curso'
+      };
+    }
+
+    busy.current = true;
+
+    const currentGeneration = ++generation.current;
+
     try {
-      const response = await fetch('/api/v1/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nombre, email, password })
-      });
+      const response = await fetch(
+        apiUrl(endpoint),
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(20000),
+          body: JSON.stringify(body)
+        }
+      );
 
-      if (response.ok) {
-        const data = await response.json();
-        setSession({ user: data.user, token: data.token });
-        saveEncryptedSession(data.user, data.token);
-        return { success: true };
-      } else {
-        const errData = await response.json().catch(() => ({}));
-        return { success: false, error: errData.error || 'No se pudo crear la cuenta' };
+      const data = await response.json()
+        .catch(() => ({}));
+
+      if (!response.ok) {
+        return {
+          success: false,
+          error: data.error || 'Autenticacion rechazada'
+        };
       }
-    } catch (e) {
-      return { success: false, error: 'No se pudo conectar al servidor para registrar la cuenta.' };
+
+      if (generation.current !== currentGeneration) {
+        return {
+          success: false,
+          error: 'Operacion cancelada'
+        };
+      }
+
+      const savedSession = await saveEncryptedSession(
+        data.user,
+        data.token
+      );
+
+      if (generation.current !== currentGeneration) {
+        return {
+          success: false,
+          error: 'Operacion cancelada'
+        };
+      }
+
+      setSession(savedSession);
+
+      return { success: true };
+
+    } catch {
+      if (generation.current === currentGeneration) {
+        setSession(loadEncryptedSession());
+      }
+
+      return {
+        success: false,
+        error:
+          'No se pudo iniciar o guardar la sesion. ' +
+          'Verifica la conexion y el almacenamiento.'
+      };
+
+    } finally {
+      busy.current = false;
     }
   };
 
-  // 3. Cerrar Sesión (limpia el almacén cifrado)
-  const logout = () => {
+  const login = (email, password) =>
+    authenticate('/api/v1/auth/login', {
+      email,
+      password
+    });
+
+  const register = (nombre, email, password) =>
+    authenticate('/api/v1/auth/register', {
+      nombre,
+      email,
+      password
+    });
+
+  const logout = async () => {
+    generation.current++;
+
     setSession(null);
-    clearEncryptedSession();
+
+    try {
+      await clearEncryptedSession();
+    } catch {
+      console.error(
+        'No se pudo eliminar la sesion persistente.'
+      );
+    }
   };
 
-  // 4. Verificación de permisos según los requerimientos estrictos:
-  // - Vendedor: Solo accede a la pantalla de Ventas y consulta de Productos.
-  // - Almacén: Solo accede a Entradas/Salidas y Productos.
-  // - Administrador: Dashboard global, Usuarios, Reportes y Ajustes.
   const hasPermission = (permission) => {
-    if (!user) return false;
-    if (user.role === 'admin') return true;
+    if (!user || !loadEncryptedSession()) {
+      return false;
+    }
+
+    if (user.role === 'admin') {
+      return true;
+    }
 
     switch (permission) {
       case 'pos_sales':
         return user.role === 'vendedor';
+
       case 'inventory_stock':
         return user.role === 'almacen';
+
       case 'view_products':
-        return user.role === 'vendedor' || user.role === 'almacen';
-      case 'reports':
-      case 'users':
-      case 'settings':
-        return user.role === 'admin';
+        return user.role === 'vendedor' ||
+          user.role === 'almacen';
+
       default:
         return false;
     }
@@ -133,7 +284,7 @@ const tiendaId = user?.tienda_id || null;
     <AuthContext.Provider value={{
       user,
       token,
-  tiendaId,
+      tiendaId,
       isAuthenticated: !!user && !!token,
       authChecked,
       login,

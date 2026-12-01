@@ -115,7 +115,7 @@ db.version(5).stores({}).upgrade(async (tx) => {
 
 
 // Purga completa de registros locales a solicitud del usuario o en mantenimiento
-export async function limpiarTodosLosRegistrosLocales() {
+export async function limpiarTodosLosRegistrosLocales() { throw new Error("Eliminacion global deshabilitada");
   try {
     await db.productos.clear();
     await db.ventas.clear();

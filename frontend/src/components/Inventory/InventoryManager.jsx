@@ -1,3 +1,4 @@
+import { apiUrl } from '../../config/api.js';
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -146,7 +147,7 @@ const productoObj = {
           sesion?.token &&
           sesion?.user?.tienda_id === tiendaId
         ) {
-          const respuesta = await fetch('/api/v1/productos', {
+          const respuesta = await fetch(apiUrl('/api/v1/productos'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
