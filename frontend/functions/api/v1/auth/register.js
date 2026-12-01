@@ -1,17 +1,61 @@
 
 import bcrypt from 'bcryptjs';
 import { SignJWT } from 'jose';
-
+import { checkRegisterLimit } from '../../../lib/loginLimit.js';
+import { readLimitedJson } from '../../../lib/requestValidation.js';
+import { validatePassword } from '../../../lib/passwordValidation.js';
 export async function onRequestPost({ request, env }) {
   try {
-    if (!env.DB || !env.JWT_SECRET) {
+    if (
+      !env.DB ||
+      !env.JWT_SECRET ||
+      env.JWT_SECRET.length < 32
+    ) {
       return Response.json(
         { error: 'Servidor no configurado' },
         { status: 503 }
       );
     }
 
-    const { nombre, email, password } = await request.json();
+    const limit = await checkRegisterLimit(env, request);
+
+    if (!limit.allowed) {
+      return Response.json(
+        {
+          error: 'Demasiados intentos de registro. Intenta mas tarde.'
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(limit.retryAfter),
+            'Cache-Control': 'no-store'
+          }
+        }
+      );
+    }
+
+const parsed = await readLimitedJson(request);
+
+if (!parsed.ok) {
+  return Response.json(
+    { error: parsed.error },
+    { status: parsed.status }
+  );
+}
+
+const data = parsed.data;
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      Array.isArray(data)
+    ) {
+      return Response.json(
+        { error: 'Datos invalidos' },
+        { status: 400 }
+      );
+    }
+
+    const { nombre, email, password } = data;
 
     if (
       typeof nombre !== 'string' ||
@@ -19,7 +63,7 @@ export async function onRequestPost({ request, env }) {
       typeof password !== 'string'
     ) {
       return Response.json(
-        { error: 'Datos inválidos' },
+        { error: 'Datos invalidos' },
         { status: 400 }
       );
     }
@@ -30,12 +74,30 @@ export async function onRequestPost({ request, env }) {
     if (
       !cleanName ||
       cleanName.length > 120 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
-      password.length < 12 ||
-      new TextEncoder().encode(password).length > 72
+      /[\u0000-\u001F\u007F]/.test(cleanName)
     ) {
       return Response.json(
-        { error: 'Revisa el nombre, correo y contraseña (minimo 12 caracteres y maximo 72 bytes)' },
+        { error: 'Nombre invalido' },
+        { status: 400 }
+      );
+    }
+
+    if (
+      cleanEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+      /[\u0000-\u001F\u007F]/.test(cleanEmail)
+    ) {
+      return Response.json(
+        { error: 'Correo electronico invalido' },
+        { status: 400 }
+      );
+    }
+
+    const passwordError = validatePassword(password);
+
+    if (passwordError) {
+      return Response.json(
+        { error: passwordError },
         { status: 400 }
       );
     }
@@ -47,55 +109,28 @@ export async function onRequestPost({ request, env }) {
 
     if (existing) {
       return Response.json(
-        { error: 'Este correo ya está registrado' },
+        { error: 'Este correo ya esta registrado' },
         { status: 409 }
       );
     }
 
-   
-const tiendaId = crypto.randomUUID();
+    const tiendaId = crypto.randomUUID();
 
-const user = {
-  id: crypto.randomUUID(),
-  nombre: cleanName,
-  email: cleanEmail,
-  role: 'admin',
-  tienda_id: tiendaId
-};
+    const user = {
+      id: crypto.randomUUID(),
+      nombre: cleanName,
+      email: cleanEmail,
+      role: 'admin',
+      tienda_id: tiendaId
+    };
 
-const hash = await bcrypt.hash(password, 10);
+    const hash = await bcrypt.hash(password, 10);
 
-// Crear la tienda y el administrador
-// en una misma transacción de D1.
-await env.DB.batch([
-  env.DB.prepare(`
-    INSERT INTO tiendas (id, nombre)
-    VALUES (?, ?)
-  `).bind(
-    tiendaId,
-    `Tienda de ${cleanName}`
-  ),
-
-  env.DB.prepare(`
-    INSERT INTO usuarios
-      (id, email, password_hash, nombre, role, tienda_id)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).bind(
-    user.id,
-    user.email,
-    hash,
-    user.nombre,
-    user.role,
-    tiendaId
-  )
-]);
-
-
-    const secret = new TextEncoder().encode(env.JWT_SECRET);
+    const secret = new TextEncoder().encode(
+      env.JWT_SECRET
+    );
 
     const token = await new SignJWT({
-      nombre: user.nombre,
-      email: user.email,
       role: user.role
     })
       .setProtectedHeader({ alg: 'HS256' })
@@ -104,13 +139,36 @@ await env.DB.batch([
       .setExpirationTime('24h')
       .sign(secret);
 
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO tiendas (id, nombre)
+        VALUES (?, ?)
+      `).bind(
+        tiendaId,
+        `Tienda de ${cleanName}`
+      ),
+
+      env.DB.prepare(`
+        INSERT INTO usuarios
+          (id, email, password_hash, nombre, role, tienda_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(
+        user.id,
+        user.email,
+        hash,
+        user.nombre,
+        user.role,
+        tiendaId
+      )
+    ]);
+
     return Response.json(
       { message: 'Cuenta creada', user, token },
       { status: 201 }
     );
 
-  } catch (error) {
-    console.error('Error de registro:', error);
+  } catch {
+    console.error('Error interno de registro');
 
     return Response.json(
       { error: 'No se pudo crear la cuenta' },

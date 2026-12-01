@@ -1,10 +1,30 @@
-﻿export async function checkLoginLimit(env, email) {
+﻿
+async function consumeLimit(env, identifier, max, seconds) {
   const now = Math.floor(Date.now() / 1000);
-  const windowSeconds = 300;
+  const encoder = new TextEncoder();
+
+  // Limpieza limitada de intentos expirados.
+  if (Math.random() < 0.02) {
+    try {
+      await env.DB.prepare(`
+        DELETE FROM login_attempts
+        WHERE account_key IN (
+          SELECT account_key
+          FROM login_attempts
+          WHERE expires_at <= ?
+          ORDER BY expires_at
+          LIMIT 100
+        )
+        AND expires_at <= ?
+      `).bind(now, now).run();
+    } catch {
+      console.error('Error de limpieza de intentos');
+    }
+  }
 
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(env.JWT_SECRET),
+    encoder.encode(env.JWT_SECRET),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
@@ -13,7 +33,7 @@
   const digest = await crypto.subtle.sign(
     'HMAC',
     key,
-    new TextEncoder().encode(email)
+    encoder.encode(identifier)
   );
 
   const accountKey = Array.from(new Uint8Array(digest))
@@ -28,7 +48,7 @@
     ON CONFLICT(account_key) DO UPDATE SET
       attempts = CASE
         WHEN expires_at <= ? THEN 1
-        ELSE MIN(attempts + 1, 6)
+        ELSE MIN(attempts + 1, ?)
       END,
       expires_at = CASE
         WHEN expires_at <= ? THEN excluded.expires_at
@@ -38,13 +58,43 @@
     RETURNING attempts, expires_at
   `).bind(
     accountKey,
-    now + windowSeconds,
+    now + seconds,
     now,
+    max + 1,
     now
   ).first();
 
   return {
-    allowed: record.attempts <= 5,
+    allowed: record.attempts <= max,
     retryAfter: Math.max(1, record.expires_at - now)
   };
+}
+
+function getClientIP(request) {
+  return request.headers.get('CF-Connecting-IP')
+    ?.trim() || 'unknown';
+}
+
+export async function checkLoginLimit(env, email, request) {
+  const ip = getClientIP(request);
+
+  const ipLimit = await consumeLimit(
+    env, `login:ip:${ip}`, 30, 300
+  );
+
+  if (!ipLimit.allowed) {
+    return ipLimit;
+  }
+
+  return consumeLimit(
+    env, `login:email:${email}`, 5, 300
+  );
+}
+
+export async function checkRegisterLimit(env, request) {
+  const ip = getClientIP(request);
+
+  return consumeLimit(
+    env, `register:ip:${ip}`, 5, 3600
+  );
 }

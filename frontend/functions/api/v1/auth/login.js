@@ -1,6 +1,7 @@
 ﻿import bcrypt from 'bcryptjs';
 import { SignJWT } from 'jose';
 import { checkLoginLimit } from '../../../lib/loginLimit.js';
+import { readLimitedJson } from '../../../lib/requestValidation.js';
 
 export async function onRequestPost({ request, env }) {
   try {
@@ -12,16 +13,16 @@ export async function onRequestPost({ request, env }) {
       );
     }
 
-    let data;
+    const parsed = await readLimitedJson(request);
 
-    try {
-      data = await request.json();
-    } catch {
-      return Response.json(
-        { error: 'JSON invalido' },
-        { status: 400 }
-      );
-    }
+if (!parsed.ok) {
+  return Response.json(
+    { error: parsed.error },
+    { status: parsed.status }
+  );
+}
+
+const data = parsed.data;
 
     const { email, password } = data ?? {};
 
@@ -41,7 +42,7 @@ export async function onRequestPost({ request, env }) {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    const limit = await checkLoginLimit(env, cleanEmail);
+  const limit = await checkLoginLimit(env, cleanEmail, request);
 
     if (!limit.allowed) {
       return Response.json(

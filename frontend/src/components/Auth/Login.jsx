@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Lock, Mail, Eye, EyeOff, ArrowRight, Store, AlertCircle, UserPlus, LogIn, User } from 'lucide-react';
 
@@ -14,27 +14,67 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const submitting = useRef(false);
+
+  const changeMode = (registerMode) => {
+    if (submitting.current) return;
+    setIsRegisterMode(registerMode);
+    setError('');
+    setPassword('');
+    setShowPassword(false);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password || (isRegisterMode && !nombre)) {
-      setError('Por favor completa todos los campos requeridos.');
+    if (submitting.current) return;
+    setError('');
+
+    const cleanName = nombre.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !password) {
+      setError('Completa todos los campos requeridos.');
       return;
     }
 
-    setLoading(true);
-    setError('');
-
-    let res;
-    if (isRegisterMode) {
-      res = await register(nombre, email, password);
-    } else {
-      res = await login(email, password);
+    if (cleanEmail.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+        /[\u0000-\u001F\u007F]/.test(cleanEmail)) {
+      setError('Introduce un correo electrónico válido.');
+      return;
     }
 
-    setLoading(false);
+    if (new TextEncoder().encode(password).length > 72) {
+      setError('La contraseña supera el límite de 72 bytes.');
+      return;
+    }
 
-    if (!res.success) {
-      setError(res.error || 'Credenciales incorrectas. Verifica tus datos.');
+    if (isRegisterMode) {
+      if (!cleanName || cleanName.length > 120 ||
+          /[\u0000-\u001F\u007F]/.test(cleanName)) {
+        setError('Introduce un nombre válido de hasta 120 caracteres.');
+        return;
+      }
+      if (!password.trim() || password.length < 12) {
+        setError('La contraseña debe tener al menos 12 caracteres y no ser solo espacios.');
+        return;
+      }
+    }
+
+    submitting.current = true;
+    setLoading(true);
+    try {
+      const res = isRegisterMode
+        ? await register(cleanName, cleanEmail, password)
+        : await login(cleanEmail, password);
+      if (!res?.success) {
+        setError(res?.error || 'No se pudo completar la autenticación.');
+      }
+    } catch {
+      setError('Ocurrió un error. Verifica tu conexión.');
+    } finally {
+      submitting.current = false;
+      setLoading(false);
     }
   };
 
@@ -106,7 +146,8 @@ export default function Login() {
           }}>
             <button
               type="button"
-              onClick={() => { setIsRegisterMode(false); setError(''); }}
+              disabled={loading}
+              onClick={() => changeMode(false)}
               style={{
                 flex: 1,
                 padding: '7px 0',
@@ -130,7 +171,8 @@ export default function Login() {
 
             <button
               type="button"
-              onClick={() => { setIsRegisterMode(true); setError(''); }}
+              disabled={loading}
+              onClick={() => changeMode(true)}
               style={{
                 flex: 1,
                 padding: '7px 0',
@@ -157,7 +199,7 @@ export default function Login() {
         {/* FORMULARIO */}
         <div style={{ padding: '24px 32px' }}>
           {error && (
-            <div style={{
+            <div role="alert" style={{
               display: 'flex',
               alignItems: 'center',
               gap: '10px',
@@ -174,16 +216,21 @@ export default function Login() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} aria-busy={loading}>
             {isRegisterMode && (
               <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                <label htmlFor="auth-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
                   Nombre Completo
                 </label>
                 <div style={{ position: 'relative' }}>
                   <User size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                   <input
                     type="text"
+                    id="auth-name"
+                    name="nombre"
+                    autoComplete="name"
+                    maxLength={120}
+                    disabled={loading}
                     value={nombre}
                     onChange={(e) => setNombre(e.target.value)}
                     placeholder="Tu nombre o negocio"
@@ -203,13 +250,20 @@ export default function Login() {
             )}
 
             <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+              <label htmlFor="auth-email" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
                 Correo Electrónico
               </label>
               <div style={{ position: 'relative' }}>
                 <Mail size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                 <input
                   type="email"
+                  id="auth-email"
+                  name="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={254}
+                  disabled={loading}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="correo@ejemplo.com"
@@ -228,13 +282,19 @@ export default function Login() {
             </div>
 
             <div style={{ marginBottom: '22px' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+              <label htmlFor="auth-password" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
                 Contraseña
               </label>
               <div style={{ position: 'relative' }}>
                 <Lock size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  id="auth-password"
+                  name="password"
+                  autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
+                  minLength={isRegisterMode ? 12 : undefined}
+                  maxLength={72}
+                  disabled={loading}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -251,6 +311,9 @@ export default function Login() {
                 />
                 <button
                   type="button"
+                  disabled={loading}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  aria-pressed={showPassword}
                   onClick={() => setShowPassword(!showPassword)}
                   style={{
                     position: 'absolute',

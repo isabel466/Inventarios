@@ -1,8 +1,12 @@
-﻿import bcrypt from 'bcryptjs';
+﻿
+import bcrypt from 'bcryptjs';
 import { requireAuth } from '../../lib/auth.js';
+import { validatePassword } from '../../lib/passwordValidation.js';
+import { readLimitedJson } from '../../lib/requestValidation.js';
 
 export async function onRequestGet({ request, env }) {
   const auth = await requireAuth(request, env);
+
   if (auth.error) return auth.error;
 
   if (auth.user.role !== 'admin') {
@@ -21,6 +25,7 @@ export async function onRequestGet({ request, env }) {
     `).bind(auth.user.tienda_id).all();
 
     return Response.json(results ?? []);
+
   } catch {
     return Response.json(
       { error: 'Error consultando colaboradores' },
@@ -31,6 +36,7 @@ export async function onRequestGet({ request, env }) {
 
 export async function onRequestPost({ request, env }) {
   const auth = await requireAuth(request, env);
+
   if (auth.error) return auth.error;
 
   if (auth.user.role !== 'admin') {
@@ -40,33 +46,66 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
-  let data;
+  const parsed = await readLimitedJson(request);
 
-  try {
-    data = await request.json();
-  } catch {
+  if (!parsed.ok) {
     return Response.json(
-      { error: 'JSON invalido' },
+      { error: parsed.error },
+      { status: parsed.status }
+    );
+  }
+
+  const { nombre, email, password, role } = parsed.data;
+
+  if (
+    typeof nombre !== 'string' ||
+    typeof email !== 'string' ||
+    typeof password !== 'string' ||
+    typeof role !== 'string'
+  ) {
+    return Response.json(
+      { error: 'Datos invalidos' },
       { status: 400 }
     );
   }
 
-  const { nombre, email, password, role } = data ?? {};
+  const cleanName = nombre.trim();
+  const cleanEmail = email.trim().toLowerCase();
 
   if (
-    typeof nombre !== 'string' ||
-    !nombre.trim() ||
-    nombre.trim().length > 120 ||
-    typeof email !== 'string' ||
-    email.trim().length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-    typeof password !== 'string' ||
-    password.length < 12 ||
-    new TextEncoder().encode(password).length > 72 ||
-    !['admin', 'vendedor', 'almacen'].includes(role)
+    !cleanName ||
+    cleanName.length > 120 ||
+    /[\u0000-\u001F\u007F]/.test(cleanName)
   ) {
     return Response.json(
-      { error: 'Datos invalidos. La contrasena debe tener al menos 12 caracteres y un maximo de 72 bytes.' },
+      { error: 'Nombre invalido' },
+      { status: 400 }
+    );
+  }
+
+  if (
+    cleanEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+    /[\u0000-\u001F\u007F]/.test(cleanEmail)
+  ) {
+    return Response.json(
+      { error: 'Correo electronico invalido' },
+      { status: 400 }
+    );
+  }
+
+  if (!['admin', 'vendedor', 'almacen'].includes(role)) {
+    return Response.json(
+      { error: 'Rol no permitido' },
+      { status: 400 }
+    );
+  }
+
+  const passwordError = validatePassword(password);
+
+  if (passwordError) {
+    return Response.json(
+      { error: passwordError },
       { status: 400 }
     );
   }
@@ -74,8 +113,8 @@ export async function onRequestPost({ request, env }) {
   try {
     const usuario = {
       id: crypto.randomUUID(),
-      nombre: nombre.trim(),
-      email: email.trim().toLowerCase(),
+      nombre: cleanName,
+      email: cleanEmail,
       role,
       tienda_id: auth.user.tienda_id
     };
@@ -99,13 +138,18 @@ export async function onRequestPost({ request, env }) {
       { message: 'Colaborador creado', usuario },
       { status: 201 }
     );
+
   } catch (error) {
-    if (String(error?.message).includes('UNIQUE constraint')) {
+    if (
+      String(error?.message).includes('UNIQUE constraint')
+    ) {
       return Response.json(
         { error: 'Correo no disponible' },
         { status: 409 }
       );
     }
+
+    console.error('Error interno creando colaborador');
 
     return Response.json(
       { error: 'No se pudo crear el colaborador' },
