@@ -6,7 +6,15 @@ import { run, get, all, initDatabase } from './db.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
-const JWT_SECRET = process.env.JWT_SECRET || 'pos_super_secure_jwt_secret_2026';
+
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+  throw new Error(
+    'JWT_SECRET debe configurarse con al menos 32 caracteres'
+  );
+}
+
 
 // 1. Ocultar la firma del framework para evitar fingerprinting de tecnología
 app.disable('x-powered-by');
