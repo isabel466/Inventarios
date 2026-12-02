@@ -2,6 +2,12 @@
 import { Capacitor } from '@capacitor/core';
 
 const TEST_API = 'https://inventarios-test.pages.dev';
+const PROD_API = 'https://inventarios-b60.pages.dev';
+
+const allowedApis = new Set([
+  TEST_API,
+  PROD_API
+]);
 
 const configuredApi =
   (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -19,7 +25,7 @@ export function apiUrl(path) {
   }
 
   if (Capacitor.isNativePlatform()) {
-    if (API_URL !== TEST_API) {
+    if (!allowedApis.has(API_URL)) {
       throw new Error('API Android no autorizada');
     }
   }
@@ -30,10 +36,10 @@ export function apiUrl(path) {
 export function permiteSincronizacion() {
   if (Capacitor.isNativePlatform()) {
     return Capacitor.getPlatform() === 'android' &&
-      API_URL === TEST_API;
+      allowedApis.has(API_URL);
   }
 
-  return window.location.origin === TEST_API ||
+  return allowedApis.has(window.location.origin) ||
     ['localhost', '127.0.0.1'].includes(
       window.location.hostname
     );
