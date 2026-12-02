@@ -1,5 +1,7 @@
 
 import { apiUrl } from '../config/api.js';
+import { sincronizarCola } from '../services/syncCoordinator.js';
+import { getIsOnline } from '../services/syncService.js';
 
 import React, {
   createContext,
@@ -28,6 +30,26 @@ export const AuthProvider = ({ children }) => {
   const user = session?.user || null;
   const token = session?.token || null;
   const tiendaId = user?.tienda_id || null;
+  useEffect(() => {
+  if (!token || !tiendaId) return;
+
+  const actualizar = () => {
+    if (getIsOnline() && navigator.onLine) {
+      sincronizarCola(true).catch(console.error);
+    }
+  };
+
+  actualizar();
+
+  const timer = setInterval(actualizar, 30000);
+
+  window.addEventListener('focus', actualizar);
+
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener('focus', actualizar);
+  };
+}, [token, tiendaId]);
 
   useEffect(() => {
     let cancelled = false;

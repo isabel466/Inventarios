@@ -2,6 +2,7 @@
 import { db } from '../db/db.js';
 import { apiUrl, permiteSincronizacion } from '../config/api.js';
 import { loadEncryptedSession } from '../utils/cryptoStorage.js';
+import { descargarProductos } from './syncPull.js';
 
 let ejecutando = false;
 
@@ -307,12 +308,17 @@ export async function sincronizarCola(online) {
         }
       }
     );
+const descarga = await descargarProductos(
+  tiendaId, peticion, verificarSesion
+);
 
-    return resultado(
-      'success',
-      'Operaciones confirmadas por D1'
-    );
-
+return {
+  ...resultado(
+    'success',
+    'Operaciones confirmadas por D1'
+  ),
+  ...descarga
+};
   } catch (error) {
     console.error('Error de sincronizacion:', error);
 
