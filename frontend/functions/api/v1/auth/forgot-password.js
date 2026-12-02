@@ -1,4 +1,4 @@
-
+﻿
 import { checkForgotLimit } from '../../../lib/loginLimit.js';
 import { readLimitedJson } from '../../../lib/requestValidation.js';
 
@@ -12,7 +12,7 @@ export async function onRequestPost(context) {
   try {
     if (!env.DB || !env.JWT_SECRET ||
         env.JWT_SECRET.length < 32 ||
-        !env.RESEND_API_KEY || !env.RESET_FROM) {
+        !env.BREVO_API_KEY || !env.BREVO_FROM) {
       return Response.json(
         { error: 'Recuperacion temporalmente no disponible' },
         { status: 503 }
@@ -86,18 +86,18 @@ export async function onRequestPost(context) {
 
         try {
           const res = await fetch(
-            'https://api.resend.com/emails',
+            'https://api.brevo.com/v3/smtp/email',
             {
               method: 'POST',
               headers: {
-                Authorization: `Bearer ${env.RESEND_API_KEY}`,
+                'api-key': env.BREVO_API_KEY,
                 'Content-Type': 'application/json'
               },
               body: JSON.stringify({
-                from: env.RESET_FROM,
-                to: [user.email],
+                sender: { name: "Inventarios POS", email: env.BREVO_FROM },
+                to: [{ email: user.email }],
                 subject: 'Recuperar acceso a Inventarios',
-                text:
+                textContent:
                   'Tu codigo de recuperacion es:\n\n' +
                   token +
                   '\n\nCaduca en 15 minutos. ' +
