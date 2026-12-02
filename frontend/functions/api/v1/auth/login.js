@@ -59,7 +59,7 @@ const data = parsed.data;
 
     const user = await env.DB.prepare(`
       SELECT id, nombre, email, role,
-             tienda_id, password_hash
+tienda_id, password_hash, session_version
       FROM usuarios
       WHERE email = ?
     `).bind(cleanEmail).first();
@@ -88,9 +88,10 @@ const data = parsed.data;
       tienda_id: user.tienda_id
     };
 
-    const token = await new SignJWT({
-      role: user.role
-    })
+   const token = await new SignJWT({
+  role: user.role,
+  sv: user.session_version
+})
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(user.id)
       .setIssuedAt()

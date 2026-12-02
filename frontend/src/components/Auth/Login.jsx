@@ -1,9 +1,11 @@
-import React, { useState, useRef } from 'react';
+﻿import React, { useState, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
+import PasswordRecovery from './PasswordRecovery.jsx';
 import { Lock, Mail, Eye, EyeOff, ArrowRight, Store, AlertCircle, UserPlus, LogIn, User } from 'lucide-react';
 
 export default function Login() {
   const { login, register } = useAuth();
+  const [recuperando, setRecuperando] = useState(false);
   const [isRegisterMode, setIsRegisterMode] = useState(false);
 
   // Form fields
@@ -77,6 +79,8 @@ export default function Login() {
       setLoading(false);
     }
   };
+
+  if (recuperando) return <PasswordRecovery onBack={() => setRecuperando(false)} />;
 
   return (
     <div style={{
@@ -365,6 +369,27 @@ export default function Login() {
               )}
             </button>
           </form>
+          {!isRegisterMode && (
+  <button
+    type="button"
+    disabled={loading}
+    onClick={() => {
+      setPassword('');
+      setError('');
+      setRecuperando(true);
+    }}
+    style={{
+      width: '100%',
+      marginTop: 16,
+      background: 'none',
+      border: 'none',
+      color: '#2563eb',
+      cursor: 'pointer'
+    }}
+  >
+    ¿Olvidaste tu contraseña?
+  </button>
+)}
         </div>
       </div>
     </div>

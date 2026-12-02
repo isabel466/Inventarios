@@ -2,7 +2,8 @@
 import { jwtVerify } from 'jose';
 
 export async function requireAuth(request, env) {
-  if (!env.DB || !env.JWT_SECRET) {
+  if (!env.DB || !env.JWT_SECRET ||
+      env.JWT_SECRET.length < 32) {
     return {
       error: Response.json(
         { error: 'Servidor no configurado' },
@@ -23,38 +24,50 @@ export async function requireAuth(request, env) {
   }
 
   try {
-    const token = header.slice(7);
-    const secret = new TextEncoder().encode(env.JWT_SECRET);
-
-    const { payload } = await jwtVerify(token, secret, {
-      algorithms: ['HS256']
-    });
-
-    if (!payload.sub) {
-      throw new Error('Token sin usuario');
-    }
+    const { payload } = await jwtVerify(
+      header.slice(7),
+      new TextEncoder().encode(env.JWT_SECRET),
+      {
+        algorithms: ['HS256'],
+        requiredClaims: ['sub', 'iat', 'exp']
+      }
+    );
 
     const user = await env.DB.prepare(`
-      SELECT id, email, nombre, role, tienda_id
+      SELECT id, email, nombre, role,
+             tienda_id, session_version
       FROM usuarios
       WHERE id = ?
     `).bind(payload.sub).first();
 
-    if (!user || !user.tienda_id) {
+    if (!user || !user.tienda_id ||
+        !['admin', 'vendedor', 'almacen'].includes(user.role)) {
       return {
         error: Response.json(
-          { error: 'Usuario o tienda no encontrados' },
+          { error: 'Acceso no autorizado' },
           { status: 403 }
         )
       };
     }
+
+    if (!Number.isSafeInteger(payload.sv) ||
+        payload.sv !== user.session_version) {
+      return {
+        error: Response.json(
+          { error: 'Sesion revocada. Inicia sesion nuevamente.' },
+          { status: 401 }
+        )
+      };
+    }
+
+    delete user.session_version;
 
     return { user };
 
   } catch {
     return {
       error: Response.json(
-        { error: 'Sesión inválida o expirada' },
+        { error: 'Sesion invalida o expirada' },
         { status: 401 }
       )
     };

@@ -98,3 +98,23 @@ export async function checkRegisterLimit(env, request) {
     env, `register:ip:${ip}`, 5, 3600
   );
 }
+
+export async function checkForgotLimit(env, email, request) {
+  const ip = getClientIP(request);
+
+  const ipLimit = await consumeLimit(
+    env, `forgot:ip:${ip}`, 10, 3600
+  );
+
+  if (!ipLimit.allowed) return ipLimit;
+
+  return consumeLimit(
+    env, `forgot:email:${email}`, 3, 3600
+  );
+}
+
+export async function checkResetLimit(env, request) {
+  return consumeLimit(
+    env, `reset:ip:${getClientIP(request)}`, 10, 900
+  );
+}
