@@ -1,6 +1,17 @@
 apply plugin: 'com.android.application'
 
 android {
+        signingConfigs {
+        release {
+            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                storeType "PKCS12"
+            }
+        }
+    }
     namespace = "com.pos.inventario"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
@@ -22,10 +33,11 @@ android {
         versionNameSuffix "-test"
     }
 
-    release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-        }
+   release {
+    signingConfig signingConfigs.release
+    minifyEnabled false
+    proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+}
     }
 }
 
