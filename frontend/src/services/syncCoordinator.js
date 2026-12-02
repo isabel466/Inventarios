@@ -3,6 +3,7 @@ import { db } from '../db/db.js';
 import { apiUrl, permiteSincronizacion } from '../config/api.js';
 import { loadEncryptedSession } from '../utils/cryptoStorage.js';
 import { descargarProductos } from './syncPull.js';
+import { descargarVentas } from './syncVentasPull.js';
 
 let ejecutando = false;
 
@@ -312,12 +313,19 @@ const descarga = await descargarProductos(
   tiendaId, peticion, verificarSesion
 );
 
+const historial = role === 'admin'
+  ? await descargarVentas(
+      tiendaId, peticion, verificarSesion
+    )
+  : { ventasDescargadas: 0 };
+
 return {
   ...resultado(
     'success',
     'Operaciones confirmadas por D1'
   ),
-  ...descarga
+  ...descarga,
+  ...historial
 };
   } catch (error) {
     console.error('Error de sincronizacion:', error);

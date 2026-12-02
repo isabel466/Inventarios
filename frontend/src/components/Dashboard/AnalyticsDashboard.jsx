@@ -155,7 +155,7 @@ export default function AnalyticsDashboard() {
             Facturación por Categoría de Producto ($)
           </h3>
           <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={categoryChartData.length > 0 ? categoryChartData : [{ categoria: 'Bebidas', ventas: 45 }, { categoria: 'Alimentos', ventas: 70 }, { categoria: 'Snacks', ventas: 28 }]}>
+              <BarChart data={categoryChartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <XAxis dataKey="categoria" stroke="#64748b" fontSize={12} tickLine={false} />
               <YAxis stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} tickFormatter={(val) => `$${val}`} />
