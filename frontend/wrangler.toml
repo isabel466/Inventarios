@@ -1,5 +1,9 @@
+name = "inventarios"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-11-27"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "pos-inventarios-db"
 database_id = "3ca5f5b1-08b7-490a-9f14-9059b797379d"
-preview_database_id = "DB"
+migrations_dir = "migrations"
