@@ -1,13 +1,12 @@
 
-
 import { requireAuth } from '../../lib/auth.js';
+import { validateMovement, validStock } from '../../lib/productValidation.js';
+import { readLimitedJson } from '../../lib/requestValidation.js';
 
 export async function onRequestPost({ request, env }) {
   const auth = await requireAuth(request, env);
 
-  if (auth.error) {
-    return auth.error;
-  }
+  if (auth.error) return auth.error;
 
   if (!['admin', 'almacen'].includes(auth.user.role)) {
     return Response.json(
@@ -16,27 +15,31 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
-  if (!auth.user.tienda_id) {
+  const tiendaId = auth.user.tienda_id;
+
+  if (!tiendaId) {
     return Response.json(
       { error: 'Usuario sin tienda asignada' },
       { status: 403 }
     );
   }
 
-  let data;
+  // Validar JSON y limitar el tamaño de la solicitud.
+  const parsed = await readLimitedJson(request);
 
-  try {
-    data = await request.json();
-  } catch {
+  if (!parsed.ok) {
     return Response.json(
-      { error: 'Se requiere un JSON válido' },
-      { status: 400 }
+      { error: parsed.error },
+      { status: parsed.status }
     );
   }
 
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+  const data = parsed.data;
+  const validationError = validateMovement(data);
+
+  if (validationError) {
     return Response.json(
-      { error: 'Datos de operación inválidos' },
+      { error: validationError },
       { status: 400 }
     );
   }
@@ -49,65 +52,69 @@ export async function onRequestPost({ request, env }) {
     stockAnterior
   } = data;
 
+  // Validar identificadores y existencias anteriores.
   if (
     typeof id !== 'string' ||
     !/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
     typeof productoId !== 'string' ||
     !/^[a-zA-Z0-9_-]{1,100}$/.test(productoId) ||
-    !['ENTRADA', 'SALIDA'].includes(tipo) ||
-    !Number.isSafeInteger(cantidad) ||
-    cantidad <= 0 ||
-    !Number.isSafeInteger(stockAnterior) ||
-    stockAnterior < 0
+    !validStock(stockAnterior)
   ) {
     return Response.json(
-      { error: 'Datos de operación inválidos' },
+      { error: 'Datos de operacion invalidos' },
       { status: 400 }
     );
   }
-
-  const tiendaId = auth.user.tienda_id;
 
   const delta =
     tipo === 'ENTRADA' ? cantidad : -cantidad;
 
   const stockNuevo = stockAnterior + delta;
 
-  if (
-    !Number.isSafeInteger(stockNuevo) ||
-    stockNuevo < 0
-  ) {
+  // Impedir existencias negativas o superiores al limite.
+  if (!validStock(stockNuevo)) {
     return Response.json(
-      { error: 'El ajuste produciría un stock inválido' },
+      { error: 'El ajuste produciria un stock invalido' },
       { status: 400 }
     );
   }
 
-  // Comprobar también el valor enviado por el cliente,
-  // cuando esté presente.
   if (
     data.stockNuevo !== undefined &&
     data.stockNuevo !== stockNuevo
   ) {
     return Response.json(
-      { error: 'El stock nuevo no coincide con la operación' },
+      { error: 'El stock nuevo no coincide con la operacion' },
       { status: 400 }
     );
   }
 
-  const motivo =
-    typeof data.motivo === 'string'
-      ? data.motivo.trim().slice(0, 500)
-      : '';
+  const motivo = data.motivo.trim();
 
-  const fecha =
-    typeof data.fecha === 'string' &&
-    !Number.isNaN(Date.parse(data.fecha))
-      ? data.fecha
-      : new Date().toISOString();
+  // Exigir una fecha ISO valida en UTC.
+  if (
+    typeof data.fecha !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(data.fecha) ||
+    !Number.isFinite(Date.parse(data.fecha)) ||
+    new Date(data.fecha).toISOString() !== data.fecha
+  ) {
+    return Response.json(
+      { error: 'Fecha de movimiento invalida' },
+      { status: 400 }
+    );
+  }
 
-  // Verifica que un reintento tenga los mismos
-  // datos esenciales de la operación original.
+  const fecha = data.fecha;
+
+  // Tolerancia de cinco minutos entre relojes.
+  if (Date.parse(fecha) > Date.now() + 300000) {
+    return Response.json(
+      { error: 'La fecha del movimiento no puede estar en el futuro' },
+      { status: 400 }
+    );
+  }
+
+  // Verificar todos los datos de una operacion reenviada.
   const esMismaOperacion = (registro) =>
     registro &&
     registro.tienda_id === tiendaId &&
@@ -115,7 +122,9 @@ export async function onRequestPost({ request, env }) {
     registro.tipo === tipo &&
     registro.cantidad === cantidad &&
     registro.stock_anterior === stockAnterior &&
-    registro.stock_nuevo === stockNuevo;
+    registro.stock_nuevo === stockNuevo &&
+    registro.motivo === motivo &&
+    registro.fecha === fecha;
 
   const buscarExistente = async () => {
     return env.DB.prepare(`
@@ -126,7 +135,9 @@ export async function onRequestPost({ request, env }) {
         tipo,
         cantidad,
         stock_anterior,
-        stock_nuevo
+        stock_nuevo,
+        motivo,
+        fecha
       FROM operaciones_inventario
       WHERE id = ?
     `).bind(id).first();
@@ -138,7 +149,7 @@ export async function onRequestPost({ request, env }) {
     if (existente) {
       if (!esMismaOperacion(existente)) {
         return Response.json(
-          { error: 'El ID pertenece a otra operación' },
+          { error: 'El ID pertenece a otra operacion' },
           { status: 409 }
         );
       }
@@ -152,10 +163,9 @@ export async function onRequestPost({ request, env }) {
     }
 
     // IMPORTANTE:
-    // El trigger de D1 valida el stock y aplica
-    // el cambio automáticamente al insertar.
-    //
-    // No realizar un UPDATE adicional aquí.
+    // El trigger de D1 valida las existencias y aplica
+    // el cambio automaticamente al insertar.
+    // No realizar un UPDATE adicional.
 
     await env.DB.prepare(`
       INSERT INTO operaciones_inventario (
@@ -189,18 +199,16 @@ export async function onRequestPost({ request, env }) {
     });
 
   } catch (error) {
-    console.error('Error procesando ajuste:', error);
 
-    // Si dos solicitudes con el mismo ID llegan
-    // casi simultáneamente, comprobar si una
-    // de ellas ya confirmó la operación.
+    // Comprobar si otra solicitud simultanea
+    // ya confirmo esta misma operacion.
     try {
       const existente = await buscarExistente();
 
       if (existente) {
         if (!esMismaOperacion(existente)) {
           return Response.json(
-            { error: 'El ID pertenece a otra operación' },
+            { error: 'El ID pertenece a otra operacion' },
             { status: 409 }
           );
         }
@@ -212,21 +220,22 @@ export async function onRequestPost({ request, env }) {
           stockNuevo: existente.stock_nuevo
         });
       }
-    } catch (consultaError) {
-      console.error(
-        'Error verificando operación existente:',
-        consultaError
-      );
+
+    } catch {
+      console.error('Error verificando operacion existente');
 
       return Response.json(
-        { error: 'No se pudo verificar la operación' },
+        { error: 'No se pudo verificar la operacion' },
         { status: 503 }
       );
     }
 
     const mensaje = String(error?.message ?? '');
 
-    if (mensaje.includes('STOCK_CONFLICT')) {
+    if (
+      mensaje.includes('STOCK_CONFLICT') ||
+      mensaje.includes('STOCK_UPDATE_FAILED')
+    ) {
       return Response.json(
         {
           error:
@@ -237,10 +246,11 @@ export async function onRequestPost({ request, env }) {
       );
     }
 
+    console.error('Error interno procesando ajuste');
+
     return Response.json(
       { error: 'No se pudo confirmar el ajuste de inventario' },
       { status: 500 }
     );
   }
 }
-

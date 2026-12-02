@@ -1,5 +1,10 @@
-
 import { requireAuth } from '../../lib/auth.js';
+import { readLimitedJson } from '../../lib/requestValidation.js';
+import { validPrice, validStock, validText } from '../../lib/productValidation.js';
+
+const validId = v => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
+const validDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v && Date.parse(v) <= Date.now() + 300000;
+const validTotal = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && Number.isSafeInteger(Math.round(v * 100)) && Number(v.toFixed(2)) === v;
 
 const dinero = (valor) => Math.round(valor * 100);
 
@@ -14,30 +19,21 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
-  let datos;
-  try {
-    datos = await request.json();
-  } catch {
-    return Response.json({ error: 'JSON inválido' }, { status: 400 });
-  }
-
-  const { venta, detalles } = datos ?? {};
+  const parsed = await readLimitedJson(request, 65536);
+  if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+  const { venta, detalles } = parsed.data;
   const tiendaId = auth.user.tienda_id;
 
   if (
     !tiendaId ||
     !venta ||
-    typeof venta.id !== 'string' ||
-    venta.id.length > 100 ||
-    !venta.id ||
-    typeof venta.fecha !== 'string' ||
-    !Number.isFinite(Date.parse(venta.fecha)) ||
+    !validId(venta.id) ||
+    !validDate(venta.fecha) ||
+    !validText(venta.clienteNombre, 200) ||
     !Array.isArray(detalles) ||
     detalles.length < 1 ||
     detalles.length > 100 ||
-    !Number.isFinite(venta.total) ||
-    venta.total < 0 ||
-    !Number.isSafeInteger(dinero(venta.total)) ||
+    !validTotal(venta.total) ||
     venta.tiendaId !== tiendaId ||
     venta.usuarioId !== auth.user.id
   ) {
@@ -53,19 +49,14 @@ export async function onRequestPost({ request, env }) {
   for (const d of detalles) {
     if (
       !d ||
-      typeof d.id !== 'string' ||
-      !d.id ||
-      d.id.length > 100 ||
+      !validId(d.id) ||
       ids.has(d.id) ||
       d.ventaId !== venta.id ||
       d.tiendaId !== tiendaId ||
-      typeof d.productoId !== 'string' ||
-      !d.productoId ||
-      !Number.isSafeInteger(d.cantidad) ||
-      d.cantidad <= 0 ||
-      !Number.isFinite(d.precioUnitario) ||
-      d.precioUnitario < 0 ||
-      !Number.isSafeInteger(dinero(d.precioUnitario))
+      !validId(d.productoId) ||
+      !validStock(d.cantidad) ||
+      d.cantidad === 0 ||
+      !validPrice(d.precioUnitario)
     ) {
       return Response.json(
         { error: 'Detalle de venta inválido' },
@@ -74,7 +65,11 @@ export async function onRequestPost({ request, env }) {
     }
 
     ids.add(d.id);
-    totalCentavos += dinero(d.precioUnitario) * d.cantidad;
+    const subtotalCentavos = dinero(d.precioUnitario) * d.cantidad;
+    if (!Number.isSafeInteger(subtotalCentavos) || !Number.isSafeInteger(totalCentavos + subtotalCentavos)) {
+      return Response.json({ error: 'Total fuera de rango' }, { status: 400 });
+    }
+    totalCentavos += subtotalCentavos;
   }
 
   if (
@@ -101,7 +96,7 @@ export async function onRequestPost({ request, env }) {
       existente.fecha !== venta.fecha ||
       dinero(existente.total) !== totalCentavos ||
       existente.clienteNombre !==
-        (venta.clienteNombre || 'Cliente General')
+        venta.clienteNombre
     ) {
       return Response.json(
         { error: 'Conflicto: el folio pertenece a otra venta' },
@@ -159,7 +154,7 @@ export async function onRequestPost({ request, env }) {
         venta.fecha,
         totalCentavos / 100,
         auth.user.id,
-        venta.clienteNombre || 'Cliente General',
+        venta.clienteNombre,
         tiendaId
       )
     ];
@@ -201,10 +196,10 @@ export async function onRequestPost({ request, env }) {
       const anterior = await confirmarExistente();
       if (anterior) return anterior;
     } catch (verificacionError) {
-      console.error('Error verificando venta:', verificacionError);
+      console.error('Error verificando venta');
     }
 
-    console.error('Error registrando venta en D1:', error);
+    console.error('Error registrando venta en D1');
 
     return Response.json(
       {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { useNetwork } from '../context/NetworkContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
@@ -77,7 +77,7 @@ export default function Header() {
           {pendingSalesCount > 0 && user?.role === 'admin' && (
             <button
               className="btn btn-primary"
-              onClick={triggerManualSync}
+              onClick={async () => { try { const r = await triggerManualSync(); alert(JSON.stringify(r ?? "Sin respuesta del servicio", null, 2)); } catch (e) { alert(e.message); } }}
               disabled={isSyncing || !isOnline}
               style={{ fontSize: '0.8125rem', padding: '6px 12px' }}
               title="Sincronizar transacciones pendientes"

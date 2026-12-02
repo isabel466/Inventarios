@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db.js';
 import { registrarVentaLocal } from '../../services/syncService.js';
@@ -51,7 +51,7 @@ const clientes = useLiveQuery(
   const [selectedCategoria, setSelectedCategoria] = useState('TODAS');
   const [cart, setCart] = useState([]);
   const [selectedCliente, setSelectedCliente] = useState('Cliente General');
-  
+
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [currentVentaCompleted, setCurrentVentaCompleted] = useState(null);
   const [currentVentaDetalles, setCurrentVentaDetalles] = useState([]);
@@ -114,7 +114,7 @@ const clientes = useLiveQuery(
     setCart(prev => prev.filter(item => item.productoId !== productoId));
   };
 
-  const totalVenta = cart.reduce((acc, item) => acc + (item.precio * item.cantidad), 0);
+  const totalVenta = cart.reduce((acc, item) => acc + Math.round(item.precio * 100) * item.cantidad, 0) / 100;
 
   // Escaneo exitoso desde la cámara
   const handleBarcodeScan = (code) => {
@@ -128,41 +128,31 @@ const clientes = useLiveQuery(
   };
 
   // COBRAR VENTA (ESCRITURA OPTIMISTA EN INDEXEDDB)
+  const checkoutLock = useRef(false);
   const handleCheckout = async () => {
-    if (cart.length === 0) return;
+    if (checkoutLock.current || cart.length === 0) return; checkoutLock.current = true;
     setIsProcessing(true);
 
     try {
       const res = await registrarVentaLocal(cart, totalVenta, user, selectedCliente, user.tienda_id);
-      
-      // Cargar la venta creada para el ticket
-      const ventaCreada = await db.ventas.get(res.ventaId);
-      const detallesCreados = cart.map(item => ({
-        id: crypto.randomUUID(),
-        ventaId: res.ventaId,
-        productoId: item.productoId,
-        nombre: item.nombre,
-        cantidad: item.cantidad,
-        precioUnitario: item.precio
-      }));
 
-      setCurrentVentaCompleted(ventaCreada);
-      setCurrentVentaDetalles(detallesCreados);
-      setCart([]);
+      // Cargar la venta creada para el ticket
+            setCurrentVentaCompleted(res.venta);
+      setCurrentVentaDetalles(res.detalles);      setCart([]);
       setShowTicketModal(true);
     } catch (error) {
       alert('Error al registrar la transacción: ' + error.message);
     } finally {
-      setIsProcessing(false);
+      checkoutLock.current = false; setIsProcessing(false);
     }
   };
 
   return (
     <div className="pos-layout">
-      
+
       {/* SECCIÓN IZQUIERDA: CATÁLOGO Y BÚSQUEDA */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-        
+
         {/* BARRA DE BÚSQUEDA & BOTÓN ESCÁNER */}
         <div className="corporate-card" style={{ padding: '14px 18px', display: 'flex', gap: '12px', alignItems: 'center' }}>
           <div style={{ position: 'relative', flex: 1 }}>
@@ -291,7 +281,7 @@ const clientes = useLiveQuery(
                   <span style={{ fontSize: '1.1875rem', fontWeight: 700, color: 'var(--text-main)' }}>
                     ${p.precio.toFixed(2)}
                   </span>
-                  
+
                   {isOut ? (
                     <span className="badge badge-offline" style={{ fontSize: '0.7rem' }}>Agotado</span>
                   ) : isLowStock ? (
@@ -425,18 +415,6 @@ const clientes = useLiveQuery(
 
         {/* TOTAL Y BOTÓN DE COBRO */}
         <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '16px', marginTop: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginBottom: '6px' }}>
-            <span style={{ color: 'var(--text-muted)' }}>Subtotal:</span>
-            <span style={{ color: 'var(--text-main)', fontWeight: 500 }}>${(totalVenta * 0.84).toFixed(2)}</span>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginBottom: '14px' }}>
-            <span style={{ color: 'var(--text-muted)' }}>Impuestos (IVA 16%):</span>
-            <span style={{ color: 'var(--text-main)', fontWeight: 500 }}>${(totalVenta * 0.16).toFixed(2)}</span>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '16px' }}>
-            <span>Total a Cobrar:</span>
-            <span>${totalVenta.toFixed(2)}</span>
-          </div>
 
           <button
             className="btn btn-primary"

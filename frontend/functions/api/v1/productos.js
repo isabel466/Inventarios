@@ -1,10 +1,20 @@
 
 import { requireAuth } from '../../lib/auth.js';
+import { validateProduct } from '../../lib/productValidation.js';
+import { readLimitedJson } from '../../lib/requestValidation.js';
 
-// GET: consultar productos únicamente de la tienda autenticada.
+// GET: consultar productos de la tienda autenticada.
 export async function onRequestGet({ request, env }) {
   const auth = await requireAuth(request, env);
+
   if (auth.error) return auth.error;
+
+  if (!auth.user.tienda_id) {
+    return Response.json(
+      { error: 'El usuario no tiene una tienda asignada' },
+      { status: 403 }
+    );
+  }
 
   try {
     const { results } = await env.DB.prepare(`
@@ -15,8 +25,9 @@ export async function onRequestGet({ request, env }) {
     `).bind(auth.user.tienda_id).all();
 
     return Response.json(results ?? []);
-  } catch (error) {
-    console.error('Error consultando productos:', error);
+
+  } catch {
+    console.error('Error consultando productos');
 
     return Response.json(
       { error: 'No se pudieron obtener productos' },
@@ -25,76 +36,17 @@ export async function onRequestGet({ request, env }) {
   }
 }
 
-// POST: crear productos o actualizar sus datos descriptivos.
-// El stock de un producto existente NO se sobrescribe.
+// POST: crear productos o actualizar datos descriptivos.
+// El stock existente NO se sobrescribe.
 export async function onRequestPost({ request, env }) {
   const auth = await requireAuth(request, env);
+
   if (auth.error) return auth.error;
 
   if (!['admin', 'almacen'].includes(auth.user.role)) {
     return Response.json(
       { error: 'No tienes permisos para gestionar productos' },
       { status: 403 }
-    );
-  }
-
-  let data;
-
-  try {
-    data = await request.json();
-  } catch {
-    return Response.json(
-      { error: 'Se requiere un JSON válido' },
-      { status: 400 }
-    );
-  }
-
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return Response.json(
-      { error: 'Datos de producto inválidos' },
-      { status: 400 }
-    );
-  }
-
-  const id =
-    typeof data.id === 'string' ? data.id.trim() : '';
-
-  const codigoBarras =
-    typeof data.codigoBarras === 'string'
-      ? data.codigoBarras.trim()
-      : '';
-
-  const nombre =
-    typeof data.nombre === 'string'
-      ? data.nombre.trim()
-      : '';
-
-  const categoria =
-    typeof data.categoria === 'string' && data.categoria.trim()
-      ? data.categoria.trim()
-      : 'General';
-
-  const stock = Number(data.stock ?? 0);
-  const stockMinimo = Number(data.stockMinimo ?? 5);
-  const precio = Number(data.precio ?? 0);
-
-  if (
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
-    !codigoBarras ||
-    codigoBarras.length > 150 ||
-    !nombre ||
-    nombre.length > 200 ||
-    categoria.length > 100 ||
-    !Number.isSafeInteger(stock) ||
-    stock < 0 ||
-    !Number.isSafeInteger(stockMinimo) ||
-    stockMinimo < 0 ||
-    !Number.isFinite(precio) ||
-    precio < 0
-  ) {
-    return Response.json(
-      { error: 'Datos de producto inválidos' },
-      { status: 400 }
     );
   }
 
@@ -107,9 +59,38 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
+  // Validar formato JSON y tamaño de la solicitud.
+  const parsed = await readLimitedJson(request);
+
+  if (!parsed.ok) {
+    return Response.json(
+      { error: parsed.error },
+      { status: parsed.status }
+    );
+  }
+
+  // Validar estrictamente los datos del producto.
+  const data = parsed.data;
+  const validationError = validateProduct(data);
+
+  if (validationError) {
+    return Response.json(
+      { error: validationError },
+      { status: 400 }
+    );
+  }
+
+  const id = data.id;
+  const codigoBarras = data.codigoBarras.trim();
+  const nombre = data.nombre.trim();
+  const categoria = data.categoria.trim();
+  const stock = data.stock;
+  const stockMinimo = data.stockMinimo;
+  const precio = data.precio;
+
   try {
-    // Al crear un producto se conserva su ID local.
-    // Al actualizarlo NO se modifica su stock.
+    // Conservar el ID generado localmente.
+    // No modificar el stock de productos existentes.
     const resultado = await env.DB.prepare(`
       INSERT INTO productos (
         id,
@@ -174,8 +155,6 @@ export async function onRequestPost({ request, env }) {
     });
 
   } catch (error) {
-    console.error('Error guardando producto:', error);
-
     const mensaje = String(error?.message ?? '');
 
     if (
@@ -192,10 +171,11 @@ export async function onRequestPost({ request, env }) {
       );
     }
 
+    console.error('Error interno guardando producto');
+
     return Response.json(
       { error: 'No se pudo guardar el producto' },
       { status: 500 }
     );
   }
 }
-

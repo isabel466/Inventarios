@@ -1,5 +1,7 @@
-import { apiUrl } from '../../config/api.js';
-import React, { useState } from 'react';
+import { apiUrl, permiteSincronizacion } from '../../config/api.js';
+import React, { useState, useRef } from 'react';
+import { validateProduct, validateMovement, validStock, MAX_STOCK, MAX_PRICE } from '../../../functions/lib/productValidation.js';
+import { loadEncryptedSession } from '../../utils/cryptoStorage.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db.js';
@@ -23,7 +25,16 @@ import {
 } from 'lucide-react';
 
 export default function InventoryManager() {
-  const { tiendaId } = useAuth();
+  const { tiendaId, user, token, isAuthenticated } = useAuth();
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const canWrite = Boolean(isAuthenticated && tiendaId && ['admin', 'almacen'].includes(user?.role));
+  const sessionMatches = () => {
+    const session = loadEncryptedSession();
+    return canWrite && session?.token === token &&
+      session?.user?.id === user?.id && session?.user?.tienda_id === tiendaId &&
+      ['admin', 'almacen'].includes(session?.user?.role);
+  };
 
   // Los registros anteriores sin tiendaId quedan intactos pero no se muestran.
   const productos = useLiveQuery(
@@ -66,62 +77,43 @@ export default function InventoryManager() {
 
   const handleAddProduct = async (e) => {
     e.preventDefault();
-    if (!tiendaId) {
-      window.alert('No se pudo identificar la tienda. Inicia sesión nuevamente.');
+    if (busyRef.current) return;
+    if (!sessionMatches()) {
+      window.alert('Sesion o permisos de inventario invalidos.');
       return;
     }
-
-    const nombre = newProd.nombre.trim();
-    const stock = Number(newProd.stock);
-    const stockMinimo = Number(newProd.stockMinimo);
-    const precio = Number(newProd.precio);
-
-    if (!nombre || !Number.isSafeInteger(stock) || stock < 0 ||
-        !Number.isSafeInteger(stockMinimo) || stockMinimo < 0 ||
-        !Number.isFinite(precio) || precio < 0 || newProd.precio === '') {
-      window.alert('Revisa nombre, precio y cantidades. No se permiten valores negativos.');
+    if (![newProd.stock, newProd.stockMinimo, newProd.precio].every(v => v.trim() !== '')) {
+      window.alert('Completa precio y cantidades.');
       return;
     }
-
     const id = crypto.randomUUID();
-  
-const productoObj = {
-  id,
-  tiendaId,
-  syncStatus: 0,
-  nombre,
-  codigoBarras:
-    newProd.codigoBarras.trim() ||
-    `${Math.floor(10000000 + Math.random() * 90000000)}`,
-  categoria: newProd.categoria,
-  precio,
-
-  // Existencias actuales en este dispositivo.
-  stock,
-
-  // Existencias originales al crear el producto.
-  // No deben cambiar con ventas ni ajustes posteriores.
-  stockInicial: stock,
-
-  stockMinimo
-};
-
-
-    
+    const stock = Number(newProd.stock);
+    const productoObj = {
+      id, tiendaId, syncStatus: 0,
+      nombre: newProd.nombre.trim(),
+      codigoBarras: newProd.codigoBarras.trim() || `INT-${id}`,
+      categoria: newProd.categoria,
+      precio: Number(newProd.precio),
+      stock, stockInicial: stock,
+      stockMinimo: Number(newProd.stockMinimo)
+    };
+    const validationError = validateProduct({ ...productoObj,
+      nombre: newProd.nombre,
+      codigoBarras: newProd.codigoBarras === '' ? productoObj.codigoBarras : newProd.codigoBarras
+    });
+    if (validationError) {
+      window.alert(validationError);
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
     try {
-      const duplicado = await db.productos
-        .where('tiendaId')
-        .equals(tiendaId)
-        .filter(p => p.codigoBarras === productoObj.codigoBarras)
-        .first();
-
-      if (duplicado) {
-        window.alert('Esta tienda ya tiene un producto con ese código de barras.');
-        return;
-      }
-
-      // 1. Guardar primero en IndexedDB
       await db.transaction('rw', db.productos, db.movimientos, async () => {
+        if (!sessionMatches()) throw new Error('Sesion modificada.');
+        const duplicado = await db.productos.where('tiendaId').equals(tiendaId)
+          .filter(p => p.codigoBarras === productoObj.codigoBarras).first();
+        if (duplicado) throw new Error('Esta tienda ya tiene ese codigo de barras.');
+        if (!sessionMatches()) throw new Error('Sesion modificada.');
         await db.productos.add(productoObj);
 
         await db.movimientos.add({
@@ -137,18 +129,17 @@ const productoObj = {
 
       // 2. Intentar registrar el producto en Cloudflare D1
       try {
-        const { loadEncryptedSession } =
-          await import('../../utils/cryptoStorage.js');
-
         const sesion = loadEncryptedSession();
 
         if (
           navigator.onLine &&
+          permiteSincronizacion() && sessionMatches() &&
           sesion?.token &&
           sesion?.user?.tienda_id === tiendaId
         ) {
           const respuesta = await fetch(apiUrl('/api/v1/productos'), {
             method: 'POST',
+            signal: AbortSignal.timeout(20000),
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${sesion.token}`
@@ -159,7 +150,7 @@ const productoObj = {
             })
           });
 
-          if (respuesta.ok) {
+          if (respuesta.ok && sessionMatches()) {
             await db.transaction(
               'rw',
               db.productos,
@@ -174,7 +165,7 @@ const productoObj = {
                   .count();
 
                 if (
-                  actual &&
+                  sessionMatches() && actual &&
                   actual.tiendaId === tiendaId &&
                   actual.stock === productoObj.stockInicial &&
                   pendientes === 0
@@ -186,12 +177,13 @@ const productoObj = {
               }
             );
 
-            console.log('Producto registrado en D1:', nombre);
+            console.log('Producto registrado en D1');
           } else {
             console.warn(
               'Producto pendiente de sincronización:',
               respuesta.status
             );
+            window.alert('Producto guardado localmente; sincronizacion pendiente (HTTP ' + respuesta.status + ').');
           }
         }
       } catch (syncError) {
@@ -215,25 +207,30 @@ const productoObj = {
 
     } catch (error) {
       console.error('Error guardando producto:', error);
-      window.alert('No se pudo guardar el producto localmente.');
+      window.alert(error.message || 'No se pudo guardar el producto localmente.');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
 
   const handleStockMovement = async (e) => {
     e.preventDefault();
-    if (!tiendaId || !selectedProduct || selectedProduct.tiendaId !== tiendaId) {
+    if (busyRef.current) return;
+    if (!sessionMatches() || !selectedProduct || selectedProduct.tiendaId !== tiendaId) {
       window.alert('Producto o tienda no válidos.');
       return;
     }
 
     const cantidadNum = Number(movForm.cantidad);
-    if (!Number.isSafeInteger(cantidadNum) || cantidadNum <= 0 ||
-        !['ENTRADA', 'SALIDA'].includes(movForm.tipo)) {
-      window.alert('Introduce una cantidad entera mayor que cero.');
+    const validationError = validateMovement({ ...movForm, cantidad: cantidadNum });
+    if (validationError) {
+      window.alert(validationError);
       return;
     }
-
+    busyRef.current = true;
+    setBusy(true);
     let stockActualizado;
     try {
       await db.transaction(
@@ -242,6 +239,7 @@ const productoObj = {
         db.movimientos,
         db.operacionesInventario,
         async () => {
+        if (!sessionMatches()) throw new Error('Sesion modificada.');
         const productoActual = await db.productos.get(selectedProduct.id);
         if (!productoActual || productoActual.tiendaId !== tiendaId) {
           throw new Error('El producto no pertenece a la tienda actual.');
@@ -249,9 +247,10 @@ const productoObj = {
         const nuevoStock = movForm.tipo === 'ENTRADA'
           ? productoActual.stock + cantidadNum
           : productoActual.stock - cantidadNum;
-        if (nuevoStock < 0) {
-          throw new Error('No hay existencias suficientes para esa salida.');
+        if (!validStock(productoActual.stock) || !validStock(nuevoStock)) {
+          throw new Error('Existencias insuficientes o fuera del limite permitido.');
         }
+        if (!sessionMatches()) throw new Error('Sesion modificada.');
         await db.productos.update(productoActual.id, {
           stock: nuevoStock,
           syncStatus: 0
@@ -282,6 +281,9 @@ const productoObj = {
     } catch (error) {
       window.alert(error.message || 'No se pudo modificar el stock.');
       return;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
 
     if (stockActualizado.stock <= stockActualizado.stockMinimo) {
@@ -367,7 +369,7 @@ const productoObj = {
               <span>Exportar Excel / CSV</span>
             </button>
 
-            <button className="btn btn-primary" onClick={() => setShowAddModal(true)} style={{ height: '38px' }}>
+            <button className="btn btn-primary" disabled={!canWrite || busy} onClick={() => setShowAddModal(true)} style={{ height: '38px' }}>
               <Plus size={16} />
               <span>Registrar Producto</span>
             </button>
@@ -382,8 +384,7 @@ const productoObj = {
                 <th style={{ padding: '10px 14px', fontWeight: 600 }}>Descripción</th>
                 <th style={{ padding: '10px 14px', fontWeight: 600 }}>Categoría</th>
                 <th style={{ padding: '10px 14px', fontWeight: 600 }}>Precio</th>
-                <th style={{ padding: '10px 14px', fontWeight: 600 }}>Stock Actual</th>
-                <th style={{ padding: '10px 14px', fontWeight: 600 }}>Mínimo</th>
+                <th style={{ padding: '10px 14px', fontWeight: 600 }}>Stock Actual</th>                <th style={{ padding: '10px 14px', fontWeight: 600 }}>Mínimo</th>
                 <th style={{ padding: '10px 14px', fontWeight: 600, textAlign: 'right' }}>Acción</th>
               </tr>
             </thead>
@@ -406,8 +407,7 @@ const productoObj = {
                       <td style={{ padding: '10px 14px', fontWeight: 600, color: 'var(--text-main)' }}>
                         {p.nombre}
                       </td>
-                      <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>
-                        <span className="badge badge-neutral">{p.categoria}</span>
+                      <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>                        <span className="badge badge-neutral">{p.categoria}</span>
                       </td>
                       <td style={{ padding: '10px 14px', fontWeight: 600, color: 'var(--text-main)' }}>
                         ${p.precio.toFixed(2)}
@@ -425,8 +425,7 @@ const productoObj = {
                           </span>
                         )}
                       </td>
-                      <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>
-                        {p.stockMinimo}
+                      <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>                        {p.stockMinimo}
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '6px' }}>
@@ -443,6 +442,7 @@ const productoObj = {
                             className="btn btn-secondary"
                             style={{ padding: '4px 10px', fontSize: '0.78rem' }}
                             onClick={() => {
+                              if (!canWrite || busy) return;
                               setSelectedProduct(p);
                               setShowMovementModal(true);
                             }}
@@ -500,7 +500,7 @@ const productoObj = {
           }} onSubmit={handleAddProduct}>
             <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-main)' }}>Registrar Nuevo Producto</h3>
-              <button type="button" className="btn btn-secondary" style={{ padding: '4px 8px' }} onClick={() => setShowAddModal(false)}>
+              <button type="button" className="btn btn-secondary" style={{ padding: '4px 8px' }} disabled={busy} onClick={() => setShowAddModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -508,17 +508,17 @@ const productoObj = {
             <div style={{ padding: '20px' }}>
               <div className="input-group" style={{ marginBottom: '14px' }}>
                 <label className="input-label">Descripción del Producto:</label>
-                <input type="text" required className="input-field" placeholder="Ej. Agua Mineral 600ml" value={newProd.nombre} onChange={e => setNewProd({ ...newProd, nombre: e.target.value })} />
+                <input type="text" required maxLength={200} className="input-field" placeholder="Ej. Agua Mineral 600ml" disabled={busy} value={newProd.nombre} onChange={e => setNewProd({ ...newProd, nombre: e.target.value })} />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                 <div className="input-group">
                   <label className="input-label">Código de Barras:</label>
-                  <input type="text" className="input-field" placeholder="Autogenerado" value={newProd.codigoBarras} onChange={e => setNewProd({ ...newProd, codigoBarras: e.target.value })} />
+                  <input type="text" maxLength={150} className="input-field" placeholder="Autogenerado" disabled={busy} value={newProd.codigoBarras} onChange={e => setNewProd({ ...newProd, codigoBarras: e.target.value })} />
                 </div>
                 <div className="input-group">
                   <label className="input-label">Categoría:</label>
-                  <select className="input-field" value={newProd.categoria} onChange={e => setNewProd({ ...newProd, categoria: e.target.value })}>
+                  <select className="input-field" disabled={busy} value={newProd.categoria} onChange={e => setNewProd({ ...newProd, categoria: e.target.value })}>
                     <option value="Bebidas">Bebidas</option>
                     <option value="Alimentos">Alimentos</option>
                     <option value="Snacks">Snacks</option>
@@ -531,22 +531,22 @@ const productoObj = {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '10px' }}>
                 <div className="input-group">
                   <label className="input-label">Precio ($):</label>
-                  <input type="number" step="0.01" required className="input-field" placeholder="0.00" value={newProd.precio} onChange={e => setNewProd({ ...newProd, precio: e.target.value })} />
+                  <input type="number" min="0" max={MAX_PRICE} step="0.01" required className="input-field" placeholder="0.00" disabled={busy} value={newProd.precio} onChange={e => setNewProd({ ...newProd, precio: e.target.value })} />
                 </div>
                 <div className="input-group">
                   <label className="input-label">Stock Inicial:</label>
-                  <input type="number" required className="input-field" placeholder="0" value={newProd.stock} onChange={e => setNewProd({ ...newProd, stock: e.target.value })} />
+                  <input type="number" min="0" max={MAX_STOCK} step="1" required className="input-field" placeholder="0" disabled={busy} value={newProd.stock} onChange={e => setNewProd({ ...newProd, stock: e.target.value })} />
                 </div>
                 <div className="input-group">
                   <label className="input-label">Stock Mínimo:</label>
-                  <input type="number" required className="input-field" placeholder="5" value={newProd.stockMinimo} onChange={e => setNewProd({ ...newProd, stockMinimo: e.target.value })} />
+                  <input type="number" min="0" max={MAX_STOCK} step="1" required className="input-field" placeholder="5" disabled={busy} value={newProd.stockMinimo} onChange={e => setNewProd({ ...newProd, stockMinimo: e.target.value })} />
                 </div>
               </div>
             </div>
 
             <div style={{ padding: '14px 20px', backgroundColor: 'var(--bg-subtle)', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowAddModal(false)}>Cancelar</button>
-              <button type="submit" className="btn btn-primary">Guardar en Base Local</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setShowAddModal(false)}>Cancelar</button>
+              <button type="submit" disabled={busy || !canWrite} className="btn btn-primary">Guardar en Base Local</button>
             </div>
           </form>
         </div>
@@ -579,7 +579,7 @@ const productoObj = {
                 <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-main)' }}>Ajuste de Stock</h3>
                 <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{selectedProduct.nombre} (Existencias: {selectedProduct.stock})</p>
               </div>
-              <button type="button" className="btn btn-secondary" style={{ padding: '4px 8px' }} onClick={() => setShowMovementModal(false)}>
+              <button type="button" className="btn btn-secondary" style={{ padding: '4px 8px' }} disabled={busy} onClick={() => setShowMovementModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -587,7 +587,7 @@ const productoObj = {
             <div style={{ padding: '20px' }}>
               <div className="input-group" style={{ marginBottom: '14px' }}>
                 <label className="input-label">Tipo de Movimiento:</label>
-                <select className="input-field" value={movForm.tipo} onChange={e => setMovForm({ ...movForm, tipo: e.target.value })}>
+                <select className="input-field" disabled={busy} value={movForm.tipo} onChange={e => setMovForm({ ...movForm, tipo: e.target.value })}>
                   <option value="ENTRADA">Entrada de Almacén (+ Aumentar)</option>
                   <option value="SALIDA">Salida de Almacén (- Disminuir)</option>
                 </select>
@@ -595,18 +595,18 @@ const productoObj = {
 
               <div className="input-group" style={{ marginBottom: '14px' }}>
                 <label className="input-label">Cantidad a modificar:</label>
-                <input type="number" min="1" required className="input-field" placeholder="1" value={movForm.cantidad} onChange={e => setMovForm({ ...movForm, cantidad: e.target.value })} />
+                <input type="number" min="1" max={MAX_STOCK} step="1" required className="input-field" placeholder="1" disabled={busy} value={movForm.cantidad} onChange={e => setMovForm({ ...movForm, cantidad: e.target.value })} />
               </div>
 
               <div className="input-group" style={{ marginBottom: '10px' }}>
                 <label className="input-label">Motivo o Referencia:</label>
-                <input type="text" required className="input-field" placeholder="Ej. Reabastecimiento de proveedor" value={movForm.motivo} onChange={e => setMovForm({ ...movForm, motivo: e.target.value })} />
+                <input type="text" required maxLength={250} className="input-field" placeholder="Ej. Reabastecimiento de proveedor" disabled={busy} value={movForm.motivo} onChange={e => setMovForm({ ...movForm, motivo: e.target.value })} />
               </div>
             </div>
 
             <div style={{ padding: '14px 20px', backgroundColor: 'var(--bg-subtle)', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowMovementModal(false)}>Cancelar</button>
-              <button type="submit" className="btn btn-primary">Aplicar Movimiento</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setShowMovementModal(false)}>Cancelar</button>
+              <button type="submit" disabled={busy || !canWrite} className="btn btn-primary">Aplicar Movimiento</button>
             </div>
           </form>
         </div>
