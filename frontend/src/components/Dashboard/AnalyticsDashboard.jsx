@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { exportarVentasCSV } from '../../services/exportService.js';
+import SalesHistory from './SalesHistory.jsx';
+import SalesCharts from './SalesCharts.jsx';
 import {
   ResponsiveContainer,
   BarChart,
@@ -88,7 +90,7 @@ export default function AnalyticsDashboard() {
 
         <button
           className="btn btn-secondary"
-          onClick={() => exportarVentasCSV(ventas)}
+          onClick={() => exportarVentasCSV(ventas, detalles)}
           style={{ height: '38px', gap: '8px' }}
           title="Exportar todas las ventas registradas a archivo CSV / Excel"
         >
@@ -195,6 +197,16 @@ export default function AnalyticsDashboard() {
         </div>
 
       </div>
+      <SalesCharts
+  ventas={ventas}
+  detalles={detalles}
+  productos={productos}
+/>
+      <SalesHistory
+  key={tiendaId}
+  ventas={ventas}
+  detalles={detalles}
+/>
 
     </div>
   );
