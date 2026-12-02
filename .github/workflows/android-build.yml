@@ -2,12 +2,13 @@
 name: Inventarios Android APK
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - seguridad-inventarios
     paths:
+      - 'frontend/**'
       - '.github/workflows/android-build.yml'
-
 permissions:
   contents: read
 
