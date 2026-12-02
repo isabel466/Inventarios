@@ -8,6 +8,7 @@ import { db } from '../../db/db.js';
 import { triggerLowStockNotification } from '../../services/syncService.js';
 import { exportarInventarioCSV } from '../../services/exportService.js';
 import BarcodeLabelModal from './BarcodeLabelModal.jsx';
+import MovementHistory from './MovementHistory.jsx';
 import {
   Package,
   Plus,
@@ -477,6 +478,13 @@ export default function InventoryManager() {
       </div>
 
       {/* MODAL NUEVO PRODUCTO */}
+      {canWrite && (
+  <MovementHistory
+    key={tiendaId}
+    tiendaId={tiendaId}
+    productos={productos}
+  />
+)}
       {showAddModal && (
         <div style={{
           position: 'fixed',

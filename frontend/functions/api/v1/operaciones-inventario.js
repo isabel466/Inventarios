@@ -254,3 +254,73 @@ export async function onRequestPost({ request, env }) {
     );
   }
 }
+
+
+export async function onRequestGet({ request, env }) {
+  const auth = await requireAuth(request, env);
+
+  if (auth.error) return auth.error;
+
+  if (!['admin', 'almacen'].includes(auth.user.role)) {
+    return Response.json(
+      { error: 'Acceso no autorizado' },
+      { status: 403 }
+    );
+  }
+
+  const tiendaId = auth.user.tienda_id;
+
+  if (!tiendaId) {
+    return Response.json(
+      { error: 'Usuario sin tienda asignada' },
+      { status: 403 }
+    );
+  }
+
+  const cursor = new URL(request.url)
+    .searchParams.get('cursor') ?? '';
+
+  if (!/^[a-zA-Z0-9_-]{0,100}$/.test(cursor)) {
+    return Response.json(
+      { error: 'Cursor invalido' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const { results } = await env.DB.prepare(`
+      SELECT
+        id,
+        tienda_id AS tiendaId,
+        producto_id AS productoId,
+        tipo,
+        cantidad,
+        stock_anterior AS stockAnterior,
+        stock_nuevo AS stockNuevo,
+        motivo,
+        fecha,
+        1 AS syncStatus
+      FROM operaciones_inventario
+      WHERE tienda_id = ? AND id > ?
+      ORDER BY id
+      LIMIT 100
+    `).bind(tiendaId, cursor).all();
+
+    return Response.json({
+      operaciones: results,
+      siguiente: results.length === 100
+        ? results[results.length - 1].id
+        : null
+    }, {
+      headers: {
+        'Cache-Control': 'no-store'
+      }
+    });
+
+  } catch {
+    return Response.json(
+      { error: 'No se pudo consultar el historial' },
+      { status: 500 }
+    );
+  }
+}

@@ -4,6 +4,7 @@ import { apiUrl, permiteSincronizacion } from '../config/api.js';
 import { loadEncryptedSession } from '../utils/cryptoStorage.js';
 import { descargarProductos } from './syncPull.js';
 import { descargarVentas } from './syncVentasPull.js';
+import { descargarMovimientos } from './syncMovimientosPull.js';
 
 let ejecutando = false;
 
@@ -319,13 +320,19 @@ const historial = role === 'admin'
     )
   : { ventasDescargadas: 0 };
 
+const movimientos = ['admin', 'almacen'].includes(role)
+  ? await descargarMovimientos(
+      tiendaId, peticion, verificarSesion
+    )
+  : { movimientosDescargados: 0 };
 return {
   ...resultado(
     'success',
     'Operaciones confirmadas por D1'
   ),
   ...descarga,
-  ...historial
+  ...historial,
+  ...movimientos
 };
   } catch (error) {
     console.error('Error de sincronizacion:', error);
