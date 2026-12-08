@@ -5,10 +5,10 @@ import {
   checkBackgroundSyncLimit
 } from '../../../lib/loginLimit.js';
 
-
-const ORIGEN_AUTORIZADO =
-  'https://inventarios-test.pages.dev';
-
+const ORIGENES_AUTORIZADOS = new Set([
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+]);
 const DURACION_MAXIMA = 3600;
 
 export async function onRequestPost({ request, env }) {
@@ -16,8 +16,7 @@ export async function onRequestPost({ request, env }) {
 
   // Exclusivamente en el entorno academico.
   if (
-    origin !== ORIGEN_AUTORIZADO ||
-    request.headers.get('Origin') !== origin
+!ORIGENES_AUTORIZADOS.has(origin) ||    request.headers.get('Origin') !== origin
   ) {
     return Response.json(
       { error: 'Origen no autorizado' },

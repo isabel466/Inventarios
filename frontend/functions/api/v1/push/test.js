@@ -88,7 +88,7 @@ let etapa = 'inicio';
       },
       subscription,
       {
-        subject: 'https://inventarios-test.pages.dev',
+        subject: new URL(request.url).origin,
         publicKey: env.VAPID_PUBLIC_KEY.trim(),
         privateKey: env.VAPID_PRIVATE_KEY.trim()
       }

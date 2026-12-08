@@ -14,8 +14,10 @@ import {
   loadEncryptedSession
 } from '../utils/cryptoStorage.js';
 
-const ORIGEN_AUTORIZADO =
-  'https://inventarios-test.pages.dev';
+const ORIGENES_AUTORIZADOS = new Set([
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+]);
 
 const AUTH_LOCK = 'inventarios-bg-auth-lock';
 
@@ -23,7 +25,7 @@ const AUTH_LOCK = 'inventarios-bg-auth-lock';
 export function backgroundSyncDisponible() {
   return (
     !Capacitor.isNativePlatform() &&
-    window.location.origin === ORIGEN_AUTORIZADO &&
+    ORIGENES_AUTORIZADOS.has(window.location.origin) &&
     window.isSecureContext &&
     'serviceWorker' in navigator &&
     'SyncManager' in window &&
@@ -200,7 +202,7 @@ async function ejecutarActivacionBackgroundSync(sesion) {
 export async function desactivarBackgroundSync() {
   if (
     Capacitor.isNativePlatform() ||
-    window.location.origin !== ORIGEN_AUTORIZADO
+    !ORIGENES_AUTORIZADOS.has(window.location.origin)
   ) {
     return true;
   }

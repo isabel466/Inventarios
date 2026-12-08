@@ -26,8 +26,10 @@ import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
-const ORIGEN_ACADEMICO =
-  'https://inventarios-test.pages.dev';
+const ORIGENES_AUTORIZADOS = new Set([
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+]);
 
 const AUTH_LOCK = 'inventarios-bg-auth-lock';
 
@@ -129,7 +131,7 @@ self.addEventListener('sync', event => {
 async function ejecutarBackgroundSync() {
   // Exclusivamente en el entorno academico.
   if (
-    self.location.origin !== ORIGEN_ACADEMICO
+    !ORIGENES_AUTORIZADOS.has(self.location.origin)
   ) {
     return;
   }
@@ -170,7 +172,7 @@ async function ejecutarBackgroundSync() {
     requiereBloqueo: true,
 
     permiteSincronizacion: () =>
-      self.location.origin === ORIGEN_ACADEMICO,
+      ORIGENES_AUTORIZADOS.has(self.location.origin),
 
     cargarSesion
   });

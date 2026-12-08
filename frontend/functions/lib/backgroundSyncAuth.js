@@ -15,8 +15,10 @@ const requestOrigin = request.headers.get('Origin');
 const fetchSite = request.headers.get('Sec-Fetch-Site');
 
 if (
-  origin !== 'https://inventarios-test.pages.dev' ||
-  fetchSite !== 'same-origin' ||
+![
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+].includes(origin) ||  fetchSite !== 'same-origin' ||
   (
     requestOrigin !== origin &&
     !(request.method === 'GET' && requestOrigin === null)

@@ -28,12 +28,15 @@ import {
 } from '../utils/cryptoStorage.js';
 
 const AuthContext = createContext();
-const ACADEMIC_ORIGIN = 'https://inventarios-test.pages.dev';
+const ACADEMIC_ORIGINS = new Set([
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+]);
 const SESSION_LOCK = 'inventarios-web-session-lock';
 const VAULT_KEY = 'pos_secure_session_vault';
 
 function isAcademicWeb() {
-  return window.location.origin === ACADEMIC_ORIGIN;
+  return ACADEMIC_ORIGINS.has(window.location.origin);
 }
 
 function withSessionLock(operation) {
@@ -325,10 +328,7 @@ export const AuthProvider = ({ children }) => {
 
   // Detectar cambios de sesion entre pestanas.
   useEffect(() => {
-    if (
-      window.location.origin !==
-        'https://inventarios-test.pages.dev'
-    ) {
+    if (!ACADEMIC_ORIGINS.has(window.location.origin)) {
       return;
     }
 

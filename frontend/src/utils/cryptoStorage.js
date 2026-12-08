@@ -15,8 +15,10 @@ import {
   clearNativeSession
 } from './nativeSecureStorage.js';
 
-const ORIGEN_ACADEMICO =
-  'https://inventarios-test.pages.dev';
+const ORIGENES_AUTORIZADOS = new Set([
+  'https://inventarios-test.pages.dev',
+  'https://inventarios-b60.pages.dev'
+]);
 
 let activeSession = null;
 let initialized = false;
@@ -36,7 +38,7 @@ function isAcademicWeb() {
   return (
     !Capacitor.isNativePlatform() &&
     typeof window !== 'undefined' &&
-    window.location.origin === ORIGEN_ACADEMICO
+    ORIGENES_AUTORIZADOS.has(window.location.origin)
   );
 }
 
