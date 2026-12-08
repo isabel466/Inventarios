@@ -171,3 +171,8 @@ export async function seedInitialDataIfNeeded(tiendaId) {
     throw error;
   }
 }
+
+// Version 6: autorizacion local para Background Sync.
+db.version(6).stores({
+  backgroundSync: 'id, usuarioId, tiendaId, expiraEn'
+});

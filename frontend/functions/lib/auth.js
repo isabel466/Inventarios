@@ -2,8 +2,11 @@
 import { jwtVerify } from 'jose';
 
 export async function requireAuth(request, env) {
-  if (!env.DB || !env.JWT_SECRET ||
-      env.JWT_SECRET.length < 32) {
+  if (
+    !env.DB ||
+    !env.JWT_SECRET ||
+    env.JWT_SECRET.length < 32
+  ) {
     return {
       error: Response.json(
         { error: 'Servidor no configurado' },
@@ -12,7 +15,8 @@ export async function requireAuth(request, env) {
     };
   }
 
-  const header = request.headers.get('Authorization');
+  const header =
+    request.headers.get('Authorization');
 
   if (!header?.startsWith('Bearer ')) {
     return {
@@ -40,8 +44,11 @@ export async function requireAuth(request, env) {
       WHERE id = ?
     `).bind(payload.sub).first();
 
-    if (!user || !user.tienda_id ||
-        !['admin', 'vendedor', 'almacen'].includes(user.role)) {
+    if (
+      !user ||
+      !user.tienda_id ||
+      !['admin', 'vendedor', 'almacen'].includes(user.role)
+    ) {
       return {
         error: Response.json(
           { error: 'Acceso no autorizado' },
@@ -50,19 +57,34 @@ export async function requireAuth(request, env) {
       };
     }
 
-    if (!Number.isSafeInteger(payload.sv) ||
-        payload.sv !== user.session_version) {
+    if (
+      !Number.isSafeInteger(payload.sv) ||
+      payload.sv !== user.session_version
+    ) {
       return {
         error: Response.json(
-          { error: 'Sesion revocada. Inicia sesion nuevamente.' },
+          {
+            error:
+              'Sesion revocada. Inicia sesion nuevamente.'
+          },
           { status: 401 }
         )
       };
     }
 
+    // Metadatos internos del JWT previamente verificado.
+    const sessionInfo = {
+      version: payload.sv,
+      expiresAt: payload.exp,
+      issuedAt: payload.iat
+    };
+
     delete user.session_version;
 
-    return { user };
+    return {
+      user,
+      sessionInfo
+    };
 
   } catch {
     return {

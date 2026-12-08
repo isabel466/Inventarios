@@ -1,12 +1,18 @@
-import { apiUrl, permiteSincronizacion } from '../../config/api.js';
+﻿import { apiUrl, permiteSincronizacion } from '../../config/api.js';
 import React, { useState, useRef } from 'react';
 import { validateProduct, validateMovement, validStock, MAX_STOCK, MAX_PRICE } from '../../../functions/lib/productValidation.js';
 import { loadEncryptedSession } from '../../utils/cryptoStorage.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db.js';
-import { triggerLowStockNotification } from '../../services/syncService.js';
-import { exportarInventarioCSV } from '../../services/exportService.js';
+import {
+  triggerLowStockNotification,
+  sincronizarProductosPendientes
+} from '../../services/syncService.js';
+
+import {
+  registrarBackgroundSync
+} from '../../services/backgroundSyncClient.js';import { exportarInventarioCSV } from '../../services/exportService.js';
 import BarcodeLabelModal from './BarcodeLabelModal.jsx';
 import MovementHistory from './MovementHistory.jsx';
 import {
@@ -128,71 +134,23 @@ export default function InventoryManager() {
         });
       });
 
-      // 2. Intentar registrar el producto en Cloudflare D1
+
+      // 2. Programar la sincronizacion del producto.
       try {
-        const sesion = loadEncryptedSession();
+        if (sessionMatches()) {
+          await registrarBackgroundSync();
 
-        if (
-          navigator.onLine &&
-          permiteSincronizacion() && sessionMatches() &&
-          sesion?.token &&
-          sesion?.user?.tienda_id === tiendaId
-        ) {
-          const respuesta = await fetch(apiUrl('/api/v1/productos'), {
-            method: 'POST',
-            signal: AbortSignal.timeout(20000),
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${sesion.token}`
-            },
-            body: JSON.stringify({
-              ...productoObj,
-              stock: productoObj.stockInicial
-            })
-          });
-
-          if (respuesta.ok && sessionMatches()) {
-            await db.transaction(
-              'rw',
-              db.productos,
-              db.operacionesInventario,
-              async () => {
-                const actual = await db.productos.get(id);
-
-                const pendientes = await db.operacionesInventario
-                  .where('productoId')
-                  .equals(id)
-                  .filter(o => o.syncStatus === 0)
-                  .count();
-
-                if (
-                  sessionMatches() && actual &&
-                  actual.tiendaId === tiendaId &&
-                  actual.stock === productoObj.stockInicial &&
-                  pendientes === 0
-                ) {
-                  await db.productos.update(id, {
-                    syncStatus: 1
-                  });
-                }
-              }
-            );
-
-            console.log('Producto registrado en D1');
-          } else {
-            console.warn(
-              'Producto pendiente de sincronización:',
-              respuesta.status
-            );
-            window.alert('Producto guardado localmente; sincronizacion pendiente (HTTP ' + respuesta.status + ').');
+          if (navigator.onLine && sessionMatches()) {
+            await sincronizarProductosPendientes();
           }
         }
       } catch (syncError) {
         console.warn(
-          'Producto guardado localmente, sincronización pendiente:',
+          'Producto guardado localmente; sincronizacion pendiente:',
           syncError
         );
       }
+
 
       // 3. Cerrar y limpiar el formulario
       setShowAddModal(false);
@@ -287,9 +245,30 @@ export default function InventoryManager() {
       setBusy(false);
     }
 
-    if (stockActualizado.stock <= stockActualizado.stockMinimo) {
-      triggerLowStockNotification(stockActualizado);
+    // El ajuste ya fue confirmado en IndexedDB.
+    try {
+      if (sessionMatches()) {
+        await registrarBackgroundSync();
+      }
+    } catch (error) {
+      console.warn(
+        'Ajuste guardado localmente; sincronizacion pendiente:',
+        error
+      );
     }
+
+    // Una notificacion fallida no debe afectar el ajuste.
+    try {
+      if (
+        stockActualizado.stock <=
+        stockActualizado.stockMinimo
+      ) {
+        triggerLowStockNotification(stockActualizado);
+      }
+    } catch {
+      // El ajuste permanece guardado localmente.
+    }
+
     setShowMovementModal(false);
     setSelectedProduct(null);
   };
@@ -306,7 +285,7 @@ export default function InventoryManager() {
 
   return (
     <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      
+
       {/* HEADER & RESUMEN DE INVENTARIO */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
         <div className="corporate-card" style={{ padding: '18px' }}>
@@ -345,7 +324,7 @@ export default function InventoryManager() {
 
       {/* ACCIONES Y TABLA DE PRODUCTOS */}
       <div className="corporate-panel" style={{ padding: '20px' }}>
-        
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
           <div style={{ position: 'relative', flex: 1, minWidth: '260px' }}>
             <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -512,7 +491,7 @@ export default function InventoryManager() {
                 <X size={16} />
               </button>
             </div>
-            
+
             <div style={{ padding: '20px' }}>
               <div className="input-group" style={{ marginBottom: '14px' }}>
                 <label className="input-label">Descripción del Producto:</label>

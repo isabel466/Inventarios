@@ -1,11 +1,11 @@
 
-import { requireAuth } from '../../lib/auth.js';
+import { requireSyncAuth } from '../../lib/syncAuth.js';
 import { validateProduct } from '../../lib/productValidation.js';
 import { readLimitedJson } from '../../lib/requestValidation.js';
 
 // GET: consultar productos de la tienda autenticada.
 export async function onRequestGet({ request, env }) {
-  const auth = await requireAuth(request, env);
+  const auth = await requireSyncAuth(request, env);
 
   if (auth.error) return auth.error;
 
@@ -39,7 +39,7 @@ export async function onRequestGet({ request, env }) {
 // POST: crear productos o actualizar datos descriptivos.
 // El stock existente NO se sobrescribe.
 export async function onRequestPost({ request, env }) {
-  const auth = await requireAuth(request, env);
+  const auth = await requireSyncAuth(request, env);
 
   if (auth.error) return auth.error;
 

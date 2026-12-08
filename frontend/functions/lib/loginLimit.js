@@ -118,3 +118,44 @@ export async function checkResetLimit(env, request) {
     env, `reset:ip:${getClientIP(request)}`, 10, 900
   );
 }
+
+export async function checkPushLimit(env, request, userId) {
+  const ip = getClientIP(request);
+
+  const ipLimit = await consumeLimit(
+    env, `push:ip:${ip}`, 20, 300
+  );
+
+  if (!ipLimit.allowed) return ipLimit;
+
+  return consumeLimit(
+    env, `push:user:${userId}`, 5, 300
+  );
+}
+
+
+export async function checkBackgroundSyncLimit(
+  env,
+  request,
+  userId
+) {
+  const ip = getClientIP(request);
+
+  const ipLimit = await consumeLimit(
+    env,
+    `background-sync:ip:${ip}`,
+    20,
+    300
+  );
+
+  if (!ipLimit.allowed) {
+    return ipLimit;
+  }
+
+  return consumeLimit(
+    env,
+    `background-sync:user:${userId}`,
+    5,
+    300
+  );
+}

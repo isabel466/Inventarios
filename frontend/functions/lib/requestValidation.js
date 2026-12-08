@@ -1,4 +1,4 @@
-
+﻿
 export async function readLimitedJson(request, maxBytes = 8192) {
   const contentType = request.headers.get('Content-Type') || '';
 
@@ -79,7 +79,7 @@ export async function readLimitedJson(request, maxBytes = 8192) {
 
     return { ok: true, data };
 
-  } catch {
+   } catch {
     await reader.cancel().catch(() => {});
 
     return {
@@ -87,7 +87,6 @@ export async function readLimitedJson(request, maxBytes = 8192) {
       status: 400,
       error: 'JSON invalido'
     };
-
   } finally {
     reader.releaseLock();
   }

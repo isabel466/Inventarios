@@ -1,8 +1,8 @@
 
-import { requireAuth } from '../../lib/auth.js';
+import { requireSyncAuth } from '../../lib/syncAuth.js';
 
 export async function onRequestGet({ request, env }) {
-  const auth = await requireAuth(request, env);
+  const auth = await requireSyncAuth(request, env);
   if (auth.error) return auth.error;
 
   if (auth.user.role !== 'admin') {

@@ -16,7 +16,7 @@ export async function descargarMovimientos(
     v >= 0 && v <= 1000000;
 
   do {
-    verificarSesion();
+    await verificarSesion();
 
     const datos = await peticion(
       '/api/v1/operaciones-inventario?cursor=' +
@@ -40,9 +40,9 @@ export async function descargarMovimientos(
 
     await db.transaction(
       'rw',
-      db.operacionesInventario,
+      db.operacionesInventario, db.backgroundSync,
       async () => {
-        verificarSesion();
+        await verificarSesion();
 
         for (const op of datos.operaciones) {
           if (
@@ -112,7 +112,7 @@ export async function descargarMovimientos(
           descargados++;
         }
 
-        verificarSesion();
+        await verificarSesion();
       }
     );
 

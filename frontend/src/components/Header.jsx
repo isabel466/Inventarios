@@ -1,6 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { useNetwork } from '../context/NetworkContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import PushNotifications from './Notifications/PushNotifications.jsx';
 import {
   Store,
   RefreshCw,
@@ -101,6 +102,9 @@ export default function Header() {
           )}
 
           {/* PERFIL DE USUARIO Y CIERRE DE SESIÓN */}
+          {user?.role === 'admin' && (
+            <PushNotifications />
+          )}
           <div style={{ position: 'relative' }}>
             <button
               className="btn btn-secondary"

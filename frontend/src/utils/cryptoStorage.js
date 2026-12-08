@@ -15,10 +15,14 @@ import {
   clearNativeSession
 } from './nativeSecureStorage.js';
 
+const ORIGEN_ACADEMICO =
+  'https://inventarios-test.pages.dev';
+
 let activeSession = null;
 let initialized = false;
 let pendingOperation = Promise.resolve();
 
+// Serializar operaciones de almacenamiento.
 function serialize(operation) {
   const result = pendingOperation.then(operation);
 
@@ -27,6 +31,16 @@ function serialize(operation) {
   return result;
 }
 
+// Identificar el entorno web academico.
+function isAcademicWeb() {
+  return (
+    !Capacitor.isNativePlatform() &&
+    typeof window !== 'undefined' &&
+    window.location.origin === ORIGEN_ACADEMICO
+  );
+}
+
+// Validar estructura, identidad y vigencia del JWT.
 function isValidSession(user, token) {
   try {
     if (
@@ -41,7 +55,8 @@ function isValidSession(user, token) {
     const claims = decodeJwt(token);
     const now = Math.floor(Date.now() / 1000);
 
-    return Number.isFinite(claims.exp) &&
+    return (
+      Number.isFinite(claims.exp) &&
       claims.exp > now &&
       claims.sub === user.id &&
       (
@@ -50,19 +65,22 @@ function isValidSession(user, token) {
           Number.isFinite(claims.nbf) &&
           claims.nbf <= now
         )
-      );
+      )
+    );
 
   } catch {
     return false;
   }
 }
 
+// Eliminar almacenamiento heredado.
 function removeLegacySession() {
   localStorage.removeItem('pos_secure_session_vault');
   localStorage.removeItem('pos_user');
   localStorage.removeItem('pos_jwt_token');
 }
 
+// Recuperar la sesion inicial.
 export async function initializeSessionStorage() {
   return serialize(async () => {
     if (initialized) {
@@ -119,10 +137,13 @@ export async function initializeSessionStorage() {
   });
 }
 
+// Guardar una sesion validada.
 export async function saveEncryptedSession(user, token) {
   return serialize(async () => {
     if (!isValidSession(user, token)) {
-      throw new Error('Sesion invalida o caducada');
+      throw new Error(
+        'Sesion invalida o caducada'
+      );
     }
 
     const session = {
@@ -149,11 +170,15 @@ export async function saveEncryptedSession(user, token) {
         stored?.user?.id !== user.id ||
         stored?.user?.tienda_id !== user.tienda_id
       ) {
-        throw new Error('No se pudo guardar la sesion');
+        throw new Error(
+          'No se pudo guardar la sesion'
+        );
       }
 
     } else {
-      throw new Error('Plataforma no compatible');
+      throw new Error(
+        'Plataforma no compatible'
+      );
     }
 
     activeSession = session;
@@ -163,11 +188,34 @@ export async function saveEncryptedSession(user, token) {
   });
 }
 
+// Recuperar exclusivamente una sesion vigente.
 export function loadEncryptedSession() {
   if (!initialized || !activeSession) {
     return null;
   }
 
+  // Comprobar la sesion compartida entre pestanas.
+  // Exclusivamente en el entorno web academico.
+  if (isAcademicWeb()) {
+    const stored = loadWebSession();
+
+    if (
+      !stored ||
+      stored.token !== activeSession.token ||
+      stored.user?.id !== activeSession.user?.id ||
+      stored.user?.tienda_id !==
+        activeSession.user?.tienda_id ||
+      stored.user?.role !== activeSession.user?.role
+    ) {
+      // Invalidar solamente la copia en memoria.
+      // No eliminar la sesion de otra pestana.
+      activeSession = null;
+
+      return null;
+    }
+  }
+
+  // Comprobar la vigencia de la sesion.
   if (
     !isValidSession(
       activeSession.user,
@@ -176,9 +224,15 @@ export function loadEncryptedSession() {
   ) {
     activeSession = null;
 
-    clearEncryptedSession().catch(() => {
-      console.error('No se pudo limpiar la sesion');
-    });
+    // En la PWA academica, evitar eliminar una
+    // nueva sesion creada desde otra pestana.
+    if (!isAcademicWeb()) {
+      clearEncryptedSession().catch(() => {
+        console.error(
+          'No se pudo limpiar la sesion'
+        );
+      });
+    }
 
     return null;
   }
@@ -186,6 +240,13 @@ export function loadEncryptedSession() {
   return activeSession;
 }
 
+// Invalidar solamente la sesion de esta pestana.
+export function invalidateLocalSession() {
+  activeSession = null;
+  initialized = true;
+}
+
+// Eliminar la sesion persistente.
 export async function clearEncryptedSession() {
   activeSession = null;
 
@@ -194,6 +255,7 @@ export async function clearEncryptedSession() {
 
     if (isAndroidNative()) {
       removeLegacySession();
+
       await clearNativeSession();
 
     } else if (!Capacitor.isNativePlatform()) {

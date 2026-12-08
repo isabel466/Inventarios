@@ -8,7 +8,7 @@ export async function descargarVentas(
   let descargadas = 0;
 
   do {
-    verificarSesion();
+    await verificarSesion();
 
     const datos = await peticion(
       '/api/v1/ventas?cursor=' + encodeURIComponent(cursor)
@@ -21,9 +21,9 @@ export async function descargarVentas(
     await db.transaction(
       'rw',
       db.ventas,
-      db.ventasDetalle,
+      db.ventasDetalle, db.backgroundSync,
       async () => {
-        verificarSesion();
+        await verificarSesion();
 
         for (const registro of datos.ventas) {
           const { detalles, ...venta } = registro;
@@ -75,7 +75,7 @@ export async function descargarVentas(
           descargadas++;
         }
 
-        verificarSesion();
+        await verificarSesion();
       }
     );
 

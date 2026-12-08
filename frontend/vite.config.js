@@ -1,3 +1,4 @@
+
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -5,21 +6,42 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig({
   plugins: [
     react(),
+
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.js',
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
+
+      includeAssets: [
+        'favicon.svg',
+        'apple-touch-icon.png',
+        'icon-192.png',
+        'icon-512.png'
+      ],
+
       manifest: {
+        lang: 'es-MX',
         id: 'com.pos.inventario',
         name: 'POS & Inventario Empresarial',
         short_name: 'POS & Inventario',
-        description: 'Sistema de Punto de Venta (POS) y Control de Inventarios con arquitectura Offline-First para Android, iOS y Web.',
+
+        description:
+          'Sistema de Punto de Venta (POS) y Control de Inventarios con arquitectura Offline-First para Android, iOS y Web.',
+
         theme_color: '#0f172a',
-        background_color: '#ffffff',
+        background_color: '#0f172a',
         display: 'standalone',
         orientation: 'any',
         start_url: '/',
         scope: '/',
-        categories: ['business', 'finance', 'productivity'],
+
+        categories: [
+          'business',
+          'finance',
+          'productivity'
+        ],
+
         icons: [
           {
             src: '/icon-192.png',
@@ -41,32 +63,24 @@ export default defineConfig({
           }
         ]
       },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365
-              },
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            }
-          }
+
+      injectManifest: {
+        rollupFormat: 'iife',
+
+        globPatterns: [
+          '**/*.{js,css,html,ico,png,svg,json,webmanifest}'
         ]
       }
     })
   ],
+
   server: {
     port: 3000,
+
     proxy: {
       '/api': {
-target: 'http://127.0.0.1:8789',        changeOrigin: true
+        target: 'http://127.0.0.1:8789',
+        changeOrigin: true
       }
     }
   }

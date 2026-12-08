@@ -44,8 +44,8 @@ export async function descargarProductos(
     throw new Error('Catalogo remoto invalido');
   }
 
-  return db.transaction('rw', tablas, async () => {
-    verificarSesion();
+  return db.transaction('rw', [...tablas, db.backgroundSync], async () => {
+    await verificarSesion();
 
     const ahora = await estadoLocal();
 
@@ -103,7 +103,7 @@ export async function descargarProductos(
       descargados++;
     }
 
-    verificarSesion();
+    await verificarSesion();
 
     return { descargados, omitido: false };
   });

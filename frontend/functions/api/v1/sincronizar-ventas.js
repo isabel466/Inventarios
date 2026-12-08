@@ -1,4 +1,4 @@
-import { requireAuth } from '../../lib/auth.js';
+import { requireSyncAuth } from '../../lib/syncAuth.js';
 import { readLimitedJson } from '../../lib/requestValidation.js';
 import { validPrice, validStock, validText } from '../../lib/productValidation.js';
 
@@ -9,7 +9,7 @@ const validTotal = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 &&
 const dinero = (valor) => Math.round(valor * 100);
 
 export async function onRequestPost({ request, env }) {
-  const auth = await requireAuth(request, env);
+  const auth = await requireSyncAuth(request, env);
   if (auth.error) return auth.error;
 
   if (!['admin', 'vendedor'].includes(auth.user.role)) {
